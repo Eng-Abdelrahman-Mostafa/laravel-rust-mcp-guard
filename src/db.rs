@@ -132,18 +132,34 @@ pub(crate) fn scoped_storage() -> bool {
             .is_some_and(|config| config.storage == crate::Storage::Scoped)
 }
 
-/// The central connection name the `Tenancy` service settled on, recorded at boot.
+/// The central connection name each application's `Tenancy` service settled on, recorded at
+/// boot. Keyed by the application's configuration (one `Arc<Config>` per application), so
+/// applications living side by side in one process (tests) don't share it; every boot overwrites
+/// its own entry, so a reused address never keeps a stale name.
 #[cfg(feature = "tenancy")]
-static CENTRAL_NAME: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+static CENTRAL_NAMES: std::sync::Mutex<Vec<(usize, String)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "tenancy")]
+fn app_key() -> Option<usize> {
+    laravel::context::Context::current()?;
+    Some(std::ptr::from_ref::<laravel::config::Config>(&laravel::config()) as usize)
+}
 
 /// Record the `Tenancy` service's central connection name (called by the provider at boot).
 #[cfg(feature = "tenancy")]
 pub(crate) async fn remember_central_connection(app: &laravel::container::Container) {
-    if let Ok(tenancy) = app.resolve::<tenancy::Tenancy>().await {
-        *CENTRAL_NAME
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(tenancy.central_connection());
+    let name = app
+        .resolve::<tenancy::Tenancy>()
+        .await
+        .ok()
+        .map(|tenancy| tenancy.central_connection());
+    let key = std::ptr::from_ref(app.config()) as usize;
+    let mut names = CENTRAL_NAMES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    names.retain(|(own, _)| *own != key);
+    if let Some(name) = name {
+        names.push((key, name));
     }
 }
 
@@ -153,10 +169,14 @@ pub(crate) async fn remember_central_connection(_app: &laravel::container::Conta
 
 #[cfg(feature = "tenancy")]
 fn central_connection() -> Option<laravel::db::Connection> {
-    let recorded = CENTRAL_NAME
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+    let recorded = app_key().and_then(|key| {
+        CENTRAL_NAMES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(own, _)| *own == key)
+            .map(|(_, name)| name.clone())
+    });
     let name = match recorded {
         Some(name) => name,
         None => {

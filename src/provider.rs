@@ -224,9 +224,10 @@ impl<U: McpUser> McpServiceProvider<U> {
     }
 
     /// Read per-owner settings (approval TTL and rules, rate limits, token lifetimes, retention)
-    /// from this provider, after the ones added before. Without any, the `tenancy` feature reads
-    /// a tenant's `data.mcp` object ([`TenantDataSettings`](crate::overrides::TenantDataSettings)).
-    /// See [`McpSettings`](crate::McpSettings).
+    /// from this provider, after the ones added before. Without any, every owner uses
+    /// [`McpConfig`]; nothing is read from tenants until a provider is registered (for a tenant's
+    /// `data.mcp` object, [`TenantDataSettings`](crate::overrides::TenantDataSettings)). See
+    /// [`McpSettings`](crate::McpSettings).
     #[must_use]
     pub fn settings(mut self, provider: impl crate::overrides::SettingsProvider) -> Self {
         self.settings = Some(self.settings.take().unwrap_or_default().with(provider));
@@ -381,10 +382,7 @@ impl<U: McpUser> ServiceProvider for McpServiceProvider<U> {
         let notifier = self.notifier.clone();
         let scanner = self.scanner.clone();
         let fetch = self.fetch;
-        let settings = self
-            .settings
-            .clone()
-            .unwrap_or_else(crate::overrides::SettingsProviders::defaults);
+        let settings = self.settings.clone().unwrap_or_default();
         app.singleton(move |container: Container| {
             let servers = servers.clone();
             let gate = gate.clone();

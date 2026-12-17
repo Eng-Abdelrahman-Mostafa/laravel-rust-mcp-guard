@@ -8,7 +8,6 @@
 //! |---|---|---|
 //! | `approval_ttl_seconds` | integer ≥ 60 | [`McpConfig::approval_ttl_seconds`] |
 //! | `approve_others_permission` | string or null | [`McpConfig::approve_others_permission`] |
-//! | `manage_permission` | string | [`McpConfig::manage_permission`] |
 //! | `rate_limit_per_minute` | integer ≥ 1 | [`McpConfig::rate_limit_per_minute`] |
 //! | `ip_rate_limit_per_minute` | integer ≥ 1 | [`McpConfig::ip_rate_limit_per_minute`] |
 //! | `token_default_days` | integer ≥ 1 | [`McpConfig::token_default_days`] |
@@ -40,7 +39,8 @@ pub struct McpSettings {
     pub approval_ttl_seconds: i64,
     /// The permission that lets a user decide other users' approvals.
     pub approve_others_permission: Option<String>,
-    /// The permission of the token and activity console.
+    /// The permission of the token and activity console (not overridable: it guards the console
+    /// that shows every owner's tokens).
     pub manage_permission: String,
     /// Tool calls one token may make per minute.
     pub rate_limit_per_minute: u32,
@@ -126,14 +126,15 @@ impl McpSettings {
                         _ => return Err(bad()),
                     };
                 }
-                "manage_permission" => match value {
-                    Value::String(text) if !text.trim().is_empty() => {
-                        next.manage_permission = text.trim().to_owned();
-                    }
-                    _ => return Err(bad()),
-                },
                 "approval_always" => next.approval_always = patterns(value).ok_or_else(bad)?,
-                "approval_never" => next.approval_never = patterns(value).ok_or_else(bad)?,
+                "approval_never" => {
+                    let patterns = patterns(value).ok_or_else(bad)?;
+                    // A bare `*` would exempt every tool but the dangerous ones.
+                    if patterns.iter().any(|pattern| pattern == "*") {
+                        return Err(bad());
+                    }
+                    next.approval_never = patterns;
+                }
                 _ => {}
             }
         }
@@ -144,8 +145,30 @@ impl McpSettings {
         Ok(())
     }
 
+    /// Apply overrides key by key: an invalid value is logged and the configured value kept,
+    /// except for the approval rules, where an invalid value is an error (a broken rule must not
+    /// silently let tools run without approval). Used on the request path.
+    ///
+    /// # Errors
+    ///
+    /// An error naming the approval-rule key whose value is invalid.
+    pub fn apply_lenient(&mut self, overrides: &Map<String, Value>) -> laravel::Result<()> {
+        for (key, value) in overrides {
+            let mut one = Map::new();
+            one.insert(key.clone(), value.clone());
+            if let Err(error) = self.apply(&one) {
+                if matches!(key.as_str(), "approval_always" | "approval_never") {
+                    return Err(error);
+                }
+                tracing::warn!(error = %error, "ignoring an invalid MCP setting");
+            }
+        }
+        Ok(())
+    }
+
     /// The settings in effect for `scope`: the application's [`McpConfig`], then the registered
-    /// providers' values for the scope's owner.
+    /// providers' values for the scope's owner (applied as [`apply_lenient`](Self::apply_lenient)
+    /// does).
     ///
     /// # Errors
     ///
@@ -278,6 +301,28 @@ mod tests {
                 .is_err()
         );
         assert!(settings.apply(&map(json!({"approval_never": 3}))).is_err());
+        assert!(
+            settings
+                .apply(&map(json!({"approval_never": "*"})))
+                .is_err()
+        );
+        assert!(
+            settings
+                .apply_lenient(&map(
+                    json!({"rate_limit_per_minute": "lots", "approval_ttl_seconds": 1200})
+                ))
+                .is_ok()
+        );
+        assert_eq!(
+            settings.approval_ttl_seconds, 1200,
+            "valid keys still apply"
+        );
+        assert!(
+            settings
+                .apply_lenient(&map(json!({"approval_always": 7})))
+                .is_err()
+        );
+        settings.approval_ttl_seconds = before.approval_ttl_seconds;
         assert_eq!(settings, before, "nothing changes on error");
         settings
             .apply(&map(

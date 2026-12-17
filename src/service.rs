@@ -67,7 +67,7 @@ impl Mcp {
             .settings
             .resolve(&owner, crate::settings::GROUP)
             .await?;
-        settings.apply(&overrides)?;
+        settings.apply_lenient(&overrides)?;
         Ok(settings)
     }
 

@@ -149,29 +149,42 @@ pub async fn owners() -> laravel::Result<Vec<Owner>> {
 }
 
 /// Prune every owner ([`owners`]), each keeping its own `retention_days` setting
-/// ([`McpSettings`](crate::McpSettings)) unless `days` is given.
+/// ([`McpSettings`](crate::McpSettings)) unless `days` is given. An owner that fails (a tenant
+/// database without the tables, an invalid setting) is reported in its slot and the others are
+/// still pruned.
 ///
 /// # Errors
 ///
-/// Fails for a retention below one day, or when the database, the tenant store or a settings
-/// provider fails.
+/// Fails when the owners can't be listed.
 pub async fn prune_all(
     service: &crate::Mcp,
     days: Option<i64>,
     dry_run: bool,
-) -> laravel::Result<Vec<(Owner, Pruned)>> {
+) -> laravel::Result<Vec<(Owner, laravel::Result<Pruned>)>> {
     let mut out = Vec::new();
     for owner in owners().await? {
-        let scope = Scope::from(owner.clone());
-        let retention = match days {
-            Some(days) => days,
-            None => service.settings_for(&scope).await?.retention_days,
-        };
-        let pruned =
-            prune_owner(&owner, retention, service.config.disk.as_deref(), dry_run).await?;
-        out.push((owner, pruned));
+        let result = prune_one(service, &owner, days, dry_run).await;
+        out.push((owner, result));
     }
     Ok(out)
+}
+
+async fn prune_one(
+    service: &crate::Mcp,
+    owner: &Owner,
+    days: Option<i64>,
+    dry_run: bool,
+) -> laravel::Result<Pruned> {
+    let retention = match days {
+        Some(days) => days,
+        None => {
+            service
+                .settings_for(&Scope::from(owner.clone()))
+                .await?
+                .retention_days
+        }
+    };
+    prune_owner(owner, retention, service.config.disk.as_deref(), dry_run).await
 }
 
 async fn prune_rows(
@@ -358,19 +371,24 @@ impl Prune {
         let runs = if self.scope.trim() == "all" {
             prune_all(&service, self.days, self.dry_run).await?
         } else {
-            let scope = Scope::parse(&self.scope)?;
-            let owner = scope.owner();
-            let days = match self.days {
-                Some(days) => days,
-                None => service.settings_for(&scope).await?.retention_days,
-            };
-            let pruned =
-                prune_owner(&owner, days, service.config.disk.as_deref(), self.dry_run).await?;
-            vec![(owner, pruned)]
+            let owner = Scope::parse(&self.scope)?.owner();
+            let result = prune_one(&service, &owner, self.days, self.dry_run).await;
+            vec![(owner, result)]
         };
         let mut pruned = Pruned::default();
-        for (_, run) in &runs {
-            pruned.add(run);
+        let mut failed = 0;
+        for (owner, run) in &runs {
+            match run {
+                Ok(run) => pruned.add(run),
+                Err(error) => {
+                    failed += 1;
+                    let owner = match owner {
+                        Owner::Central => "central".to_owned(),
+                        Owner::Tenant(id) => format!("tenant {id}"),
+                    };
+                    console.error(format!("Couldn't prune {owner}: {error}"));
+                }
+            }
         }
         console.info(format!(
             "{} {} calls, {} connections, {} approvals ({} {}expired), {} notifications, {} states, {} codes, {} tokens, {} clients, {} uploads.",
@@ -387,6 +405,12 @@ impl Prune {
             pruned.clients,
             pruned.uploads,
         ));
+        if failed > 0 {
+            return Err(laravel::Error::msg(format!(
+                "{failed} of {} owners couldn't be pruned",
+                runs.len()
+            )));
+        }
         Ok(())
     }
 }
