@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/main/assets/cover.png" alt="laravel-rust-mcp-guard cover" width="640">
+</p>
+
 # laravel-rust-mcp-guard
 
 [![crates.io](https://img.shields.io/crates/v/laravel-rust-mcp-guard.svg)](https://crates.io/crates/laravel-rust-mcp-guard)
@@ -5,12 +9,25 @@
 [![CI](https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+## Support
+
+laravel-rust-mcp-guard is free and MIT-licensed. If it saves you time, you can support its development:
+
+<p>
+  <a href="https://mostafawave675.gumroad.com/l/egrhig"><img alt="One-time support on Gumroad" src="https://img.shields.io/badge/One--time_support-Pay_what_you_want-ff90e8?style=for-the-badge&logo=gumroad&logoColor=black"></a>
+  <a href="https://mostafawave675.gumroad.com/l/rhnodz"><img alt="Monthly sponsorship on Gumroad" src="https://img.shields.io/badge/Monthly_sponsor-From_%245%2Fmonth-ff90e8?style=for-the-badge&logo=gumroad&logoColor=black"></a>
+</p>
+
+- [One-time contribution](https://mostafawave675.gumroad.com/l/egrhig): pay what you want.
+- [Monthly sponsorship](https://mostafawave675.gumroad.com/l/rhnodz): Supporter $5, Backer $15 or Sponsor $50 a month.
+
+## Overview
+
 An MCP server for [Laravel Rust](https://crates.io/crates/laravel-rust) applications. Expose the
 application's own actions to MCP clients with a few lines, and keep every call inside the
 application's rules: the user's permissions, an approval step in the application's UI for
 dangerous actions, safe file transfer, and an audit log.
 
-- [Overview](#overview)
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Tools](#tools): the attribute macro, the builder, results, errors, context
@@ -30,8 +47,6 @@ dangerous actions, safe file transfer, and an audit log.
 - [Routes](#routes)
 - [Coming from PHP](#coming-from-php)
 - [Testing this crate](#testing-this-crate)
-
-## Overview
 
 The crate is named `laravel-rust-mcp-guard`; its library is `mcp`.
 
