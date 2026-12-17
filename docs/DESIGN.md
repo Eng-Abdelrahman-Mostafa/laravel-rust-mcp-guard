@@ -1,4 +1,4 @@
-# laravel-rust-mcp: design
+# laravel-rust-mcp-guard: design
 
 This document explains how the crate meets `docs/REQUIREMENTS.md`. Requirement ids are in
 brackets.
@@ -6,8 +6,8 @@ brackets.
 ## 1. Shape of the crate
 
 ```
-laravel-rust-mcp/            crate `laravel-rust-mcp`, lib `mcp`
-  macros/                    crate `laravel-rust-mcp-macros`: #[mcp::tool]
+laravel-rust-mcp-guard/      crate `laravel-rust-mcp-guard`, lib `mcp`
+  macros/                    crate `laravel-rust-mcp-guard-macros`: #[mcp::tool]
   database/migrations/       the package's tables
   src/
     lib.rs                   re-exports and the prelude

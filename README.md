@@ -1,4 +1,9 @@
-# laravel-rust-mcp
+# laravel-rust-mcp-guard
+
+[![crates.io](https://img.shields.io/crates/v/laravel-rust-mcp-guard.svg)](https://crates.io/crates/laravel-rust-mcp-guard)
+[![docs.rs](https://docs.rs/laravel-rust-mcp-guard/badge.svg)](https://docs.rs/laravel-rust-mcp-guard)
+[![CI](https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 An MCP server for [Laravel Rust](https://crates.io/crates/laravel-rust) applications. Expose the
 application's own actions to MCP clients with a few lines, and keep every call inside the
@@ -28,7 +33,19 @@ dangerous actions, safe file transfer, and an audit log.
 
 ## Overview
 
-The crate is named `laravel-rust-mcp`; its library is `mcp`.
+The crate is named `laravel-rust-mcp-guard`; its library is `mcp`.
+
+Laravel Rust has an official MCP package, [`laravel-rust-mcp`](https://crates.io/crates/laravel-rust-mcp)
+(library `laravel_mcp`). It is built on the official `rmcp` SDK, serves tools, resources and
+prompts over stdio and stateless Streamable HTTP, and leaves authentication, authorization,
+rate limiting and auditing to middleware you write; it also ships generator commands and a test
+harness. This crate is a separate, independent package that targets the case where MCP clients
+act for the users of a multi-user application over HTTP, so it builds those parts in:
+personal access tokens and an OAuth 2.1 authorization server whose tokens are bound to the
+issuing user's permissions, approval of dangerous calls by the user inside the application,
+an audit log with redaction, and safe file upload and download. It does not offer a stdio
+transport. Pick the official crate for local agents or when you want to assemble the security
+layer yourself; pick this one when you want that layer ready-made.
 
 - **Protocol.** Streamable HTTP on one endpoint. MCP `2026-07-28` (stateless: the version and the
   client's capabilities travel in `_meta` on every request, `Mcp-Method`/`Mcp-Name` headers are
@@ -55,10 +72,13 @@ The crate is named `laravel-rust-mcp`; its library is `mcp`.
 ```toml
 [dependencies]
 laravel-rust = "0.3"
-laravel-rust-mcp = "0.1"
+laravel-rust-mcp-guard = "0.1"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 ```
+
+The library is named `mcp`, so code writes `mcp::...` and `#[mcp::tool]` with the line above.
+To make the dependency key match, rename it: `mcp = { package = "laravel-rust-mcp-guard", version = "0.1" }`.
 
 Features:
 
@@ -329,7 +349,7 @@ Clients that support MCP authorization connect without a token being pasted:
 ## The `permission` feature
 
 ```toml
-laravel-rust-mcp = { version = "0.1", features = ["permission"] }
+laravel-rust-mcp-guard = { version = "0.1", features = ["permission"] }
 ```
 
 ```rust
@@ -528,7 +548,7 @@ All in the `web` group with the session user. A user sees their own; a user with
 ## Tenancy
 
 ```toml
-laravel-rust-mcp = { version = "0.1", features = ["tenancy"] }
+laravel-rust-mcp-guard = { version = "0.1", features = ["tenancy"] }
 ```
 
 ```rust
@@ -611,7 +631,7 @@ cargo run -- mcp:prune --days 30      # keep 30 days (at least 1)
 
 ## Coming from PHP
 
-| PHP (Laravel MCP package) | laravel-rust-mcp |
+| PHP (Laravel MCP package) | laravel-rust-mcp-guard |
 | --- | --- |
 | `Mcp::web('/mcp', AppServer::class)` in the routes file | `McpServiceProvider::<User>::new().server(Server::new("default").discover())` |
 | `class CreatePost extends Tool` with `handle(Request $request)` | `#[mcp::tool] async fn create_post(ctx: ToolContext, args: NewPost)` |

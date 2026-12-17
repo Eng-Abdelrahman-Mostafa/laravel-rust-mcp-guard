@@ -1,4 +1,4 @@
-//! The `#[mcp::tool]` attribute of `laravel-rust-mcp`. Use it through the `mcp` crate.
+//! The `#[mcp::tool]` attribute of `laravel-rust-mcp-guard`. Use it through the `mcp` crate.
 
 #![forbid(unsafe_code)]
 

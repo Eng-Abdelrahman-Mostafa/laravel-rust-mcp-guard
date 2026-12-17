@@ -106,7 +106,7 @@ impl Backend {
         // insist on; with it, an unreachable server fails a strict run.
         let wanted = cfg!(feature = "postgres") && env("MCP_TEST_SKIP_POSTGRES").is_none();
         if wanted && psql("postgres", "SELECT 1") {
-            let _ = psql("postgres", "CREATE DATABASE laravel_rust_mcp_test");
+            let _ = psql("postgres", "CREATE DATABASE laravel_rust_mcp_guard_test");
             backends.push(Backend::Postgres);
         } else {
             assert!(
@@ -128,12 +128,12 @@ impl Backend {
     fn url(self) -> String {
         match self {
             Backend::Sqlite => {
-                let dir = std::env::temp_dir().join("laravel_rust_mcp_tests");
+                let dir = std::env::temp_dir().join("laravel_rust_mcp_guard_tests");
                 std::fs::create_dir_all(&dir).expect("a temporary directory");
                 format!("sqlite://{}/mcp.sqlite?mode=rwc", dir.display())
             }
             Backend::Postgres => format!(
-                "{}/laravel_rust_mcp_test",
+                "{}/laravel_rust_mcp_guard_test",
                 postgres_server().trim_end_matches('/')
             ),
         }

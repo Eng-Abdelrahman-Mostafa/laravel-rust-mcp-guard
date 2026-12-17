@@ -74,7 +74,7 @@ pub use error::{ToolError, ToolResult};
 pub use files::{
     FetchPolicy, FileInput, FileOutput, FileRules, ReceivedFile, ScanVerdict, Scanner, scanner_fn,
 };
-pub use laravel_rust_mcp_macros::tool;
+pub use laravel_rust_mcp_guard_macros::tool;
 pub use prompt::Prompt;
 pub use protocol::{CallToolResult, Content, PromptMessage, PromptResult, ResourceContents, Role};
 pub use provider::McpServiceProvider;

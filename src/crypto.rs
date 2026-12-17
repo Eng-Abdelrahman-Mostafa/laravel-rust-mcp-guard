@@ -60,7 +60,7 @@ pub fn unb64(data: &str) -> Option<Vec<u8>> {
 #[must_use]
 pub fn hmac_with(key: &[u8], purpose: &str, message: &[u8]) -> Vec<u8> {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
-    mac.update(b"laravel-rust-mcp:");
+    mac.update(b"laravel-rust-mcp-guard:");
     mac.update(purpose.as_bytes());
     mac.update(b"\0");
     mac.update(message);
@@ -80,8 +80,9 @@ pub fn constant_eq(left: &[u8], right: &[u8]) -> bool {
 /// Fails when `APP_KEY` is missing or invalid.
 pub fn app_key() -> laravel::Result<Vec<u8>> {
     let config = laravel::config();
-    let encrypter = laravel::crypt::Encrypter::from_config(&config.app)
-        .map_err(|error| laravel::Error::msg(format!("laravel-rust-mcp needs APP_KEY: {error}")))?;
+    let encrypter = laravel::crypt::Encrypter::from_config(&config.app).map_err(|error| {
+        laravel::Error::msg(format!("laravel-rust-mcp-guard needs APP_KEY: {error}"))
+    })?;
     Ok(encrypter.key().to_vec())
 }
 

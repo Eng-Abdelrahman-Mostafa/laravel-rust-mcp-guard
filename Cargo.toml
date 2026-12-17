@@ -1,5 +1,5 @@
 [package]
-name = "laravel-rust-mcp"
+name = "laravel-rust-mcp-guard"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -7,7 +7,8 @@ description = "MCP server for Laravel Rust apps: tools from your handlers, OAuth
 license = "MIT"
 authors = ["Eng-Abdelrahman-Mostafa"]
 readme = "README.md"
-repository = "https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp"
+repository = "https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard"
+documentation = "https://docs.rs/laravel-rust-mcp-guard"
 keywords = ["laravel", "mcp", "oauth", "axum", "model-context-protocol"]
 categories = ["web-programming", "authentication"]
 include = ["src/**", "database/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
@@ -30,7 +31,7 @@ tenancy = ["dep:laravel-rust-tenants"]
 
 [dependencies]
 laravel-rust = { version = "=0.3.0", default-features = false, features = ["database"] }
-laravel-rust-mcp-macros = { version = "=0.1.0", path = "macros" }
+laravel-rust-mcp-guard-macros = { version = "=0.1.0", path = "macros" }
 spatie-laravel-permission = { version = "=0.1.5", optional = true }
 laravel-rust-tenants = { version = "0.4", default-features = false, optional = true }
 base64 = "0.22"

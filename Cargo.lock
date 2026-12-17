@@ -2131,7 +2131,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-rust-mcp"
+name = "laravel-rust-mcp-guard"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -2140,7 +2140,7 @@ dependencies = [
  "infer",
  "inventory",
  "laravel-rust",
- "laravel-rust-mcp-macros",
+ "laravel-rust-mcp-guard-macros",
  "laravel-rust-tenants",
  "rand 0.9.5",
  "reqwest",
@@ -2159,7 +2159,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-rust-mcp-macros"
+name = "laravel-rust-mcp-guard-macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",

@@ -1,12 +1,13 @@
 [package]
-name = "laravel-rust-mcp-macros"
+name = "laravel-rust-mcp-guard-macros"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "Attribute macros for laravel-rust-mcp."
+description = "Attribute macros for laravel-rust-mcp-guard."
 license = "MIT"
 authors = ["Eng-Abdelrahman-Mostafa"]
-repository = "https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp"
+repository = "https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard"
+documentation = "https://docs.rs/laravel-rust-mcp-guard-macros"
 
 [lib]
 proc-macro = true

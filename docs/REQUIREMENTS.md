@@ -1,6 +1,6 @@
-# laravel-rust-mcp: requirements
+# laravel-rust-mcp-guard: requirements
 
-This document lists what `laravel-rust-mcp` must do. Each requirement has an id (`P1`, `T3`, ...)
+This document lists what `laravel-rust-mcp-guard` must do. Each requirement has an id (`P1`, `T3`, ...)
 and must ship with at least one test. `docs/DESIGN.md` maps every requirement to the module that
 implements it, and the CHANGELOG lists the test files.
 

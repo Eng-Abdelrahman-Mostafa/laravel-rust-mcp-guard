@@ -47,3 +47,5 @@ All notable changes to this crate are documented here. The format follows
   tenant-bound tokens, approvals and download links.
 - `mcp:prune` with `--days` and `--dry-run`.
 - Example application `examples/blog`.
+
+[0.1.0]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.0
