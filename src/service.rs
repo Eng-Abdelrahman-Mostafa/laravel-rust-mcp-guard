@@ -44,6 +44,41 @@ pub struct Mcp {
     pub(crate) redactor: Redactor,
     pub(crate) fetch: FetchPolicy,
     pub(crate) inflight: Inflight,
+    pub(crate) settings: crate::overrides::SettingsProviders,
+}
+
+impl Mcp {
+    /// The settings in effect for `scope`: [`McpConfig`], then the registered settings
+    /// providers' values for the scope's owner (no lookup when there are none).
+    ///
+    /// # Errors
+    ///
+    /// Fails when a provider fails or a value is invalid.
+    pub async fn settings_for(
+        &self,
+        scope: &crate::scope::Scope,
+    ) -> laravel::Result<crate::settings::McpSettings> {
+        let mut settings = crate::settings::McpSettings::from_config(&self.config);
+        if self.settings.is_empty() {
+            return Ok(settings);
+        }
+        let owner = scope.owner();
+        let overrides = self
+            .settings
+            .resolve(&owner, crate::settings::GROUP)
+            .await?;
+        settings.apply_lenient(&overrides)?;
+        Ok(settings)
+    }
+
+    /// The settings in effect for the current owner.
+    ///
+    /// # Errors
+    ///
+    /// As [`settings_for`](Self::settings_for).
+    pub async fn current_settings(&self) -> laravel::Result<crate::settings::McpSettings> {
+        self.settings_for(&crate::scope::Scope::Current).await
+    }
 }
 
 /// Requests running in legacy sessions, so `notifications/cancelled` can stop them.

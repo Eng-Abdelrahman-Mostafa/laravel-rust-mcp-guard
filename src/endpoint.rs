@@ -98,8 +98,7 @@ fn unauthorized(request: &Request, server: &ServerRuntime, failure: AuthFailure)
 }
 
 fn served_here(server: &ServerRuntime) -> bool {
-    let central = crate::tenant::current().is_empty();
-    !(server.tenant_only && central || server.central_only && !central)
+    server.serves_current()
 }
 
 async fn resolve(name: &str) -> laravel::Result<(Arc<Mcp>, Arc<ServerRuntime>)> {
@@ -261,7 +260,7 @@ async fn handle_post(
         ));
     }
     let ip = request.ip().to_string();
-    let ip_limit = service.config.ip_rate_limit_per_minute;
+    let ip_limit = service.current_settings().await?.ip_rate_limit_per_minute;
     if let Some(seconds) = crate::limit::auth_blocked(&ip, ip_limit).await? {
         return Ok(rpc_error(
             None,
@@ -428,6 +427,7 @@ async fn handle_post(
         Some(ip.clone()),
         request.origin(),
     );
+    call.settings = service.current_settings().await?;
     let tool = protocol::target_name(&method, &params)
         .filter(|_| method == "tools/call")
         .map(str::to_owned);

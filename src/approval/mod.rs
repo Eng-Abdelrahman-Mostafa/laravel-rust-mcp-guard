@@ -274,7 +274,7 @@ pub(crate) async fn gate(
         arguments_redacted: redacted,
         categories,
         client_mode: mode,
-        ttl_seconds: service.config.approval_ttl_seconds,
+        ttl_seconds: call.settings.approval_ttl_seconds,
     })
     .await
     .map_err(|error| RpcError::internal(&error.to_string()))?;
@@ -478,7 +478,16 @@ pub enum DecideError {
 ///
 /// Fails when the database fails.
 pub async fn expire_stale() -> laravel::Result<u64> {
-    let expired = ApprovalStore::expire_stale().await?;
+    expire_stale_of(None).await
+}
+
+/// [`expire_stale`] limited to one owner's approvals (`Some("")` for the central application's).
+///
+/// # Errors
+///
+/// Fails when the database fails.
+pub async fn expire_stale_of(tenant: Option<&str>) -> laravel::Result<u64> {
+    let expired = ApprovalStore::expire_stale_of(tenant).await?;
     for approval in &expired {
         let entry = audit_entry(approval, "expired");
         if let Err(error) =
@@ -511,7 +520,7 @@ pub async fn decide(
     if !owner {
         let subject =
             crate::auth::PermissionSubject::new(decider_id, decider_type, crate::tenant::current());
-        let may = match &service.config.approve_others_permission {
+        let may = match &service.current_settings().await?.approve_others_permission {
             Some(permission) => service.user_can(&subject, permission).await?,
             None => false,
         };

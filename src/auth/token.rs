@@ -294,7 +294,44 @@ impl TokenStore {
     ///
     /// Fails when the database fails.
     pub async fn list(user_id: Option<&str>) -> laravel::Result<Vec<TokenRecord>> {
-        let tenant = crate::tenant::current();
+        Self::list_of(crate::tenant::current(), user_id).await
+    }
+
+    /// Tokens of `scope`'s owner (the central application's for [`Scope::Central`], a tenant's for
+    /// [`Scope::Tenant`], the current owner's for [`Scope::Current`]), read where they live.
+    /// For a platform console listing a tenant's tokens.
+    ///
+    /// [`Scope::Central`]: crate::scope::Scope::Central
+    /// [`Scope::Tenant`]: crate::scope::Scope::Tenant
+    /// [`Scope::Current`]: crate::scope::Scope::Current
+    ///
+    /// # Errors
+    ///
+    /// Fails for an unknown tenant, or when the database fails.
+    pub async fn list_in(
+        scope: &crate::scope::Scope,
+        user_id: Option<&str>,
+    ) -> laravel::Result<Vec<TokenRecord>> {
+        let tenant = scope.owner().key().to_owned();
+        let user_id = user_id.map(str::to_owned);
+        scope
+            .run(async move { Self::list_of(tenant, user_id.as_deref()).await })
+            .await?
+    }
+
+    /// Revoke a token of `scope`'s owner. Returns whether it was live.
+    ///
+    /// # Errors
+    ///
+    /// Fails for an unknown tenant, or when the database fails.
+    pub async fn revoke_in(scope: &crate::scope::Scope, id: i64) -> laravel::Result<bool> {
+        let tenant = scope.owner().key().to_owned();
+        scope
+            .run(async move { Self::revoke_of(&tenant, id).await })
+            .await?
+    }
+
+    async fn list_of(tenant: String, user_id: Option<&str>) -> laravel::Result<Vec<TokenRecord>> {
         let rows = match user_id {
             Some(user_id) => {
                 db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE tenant_id = {tenant} AND user_id = {user_id} ORDER BY id DESC")
@@ -316,7 +353,10 @@ impl TokenStore {
     ///
     /// Fails when the database fails.
     pub async fn revoke(id: i64) -> laravel::Result<bool> {
-        let tenant = crate::tenant::current();
+        Self::revoke_of(&crate::tenant::current(), id).await
+    }
+
+    async fn revoke_of(tenant: &str, id: i64) -> laravel::Result<bool> {
         let at = now();
         let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_tokens SET revoked_at = {at} WHERE id = {id} AND tenant_id = {tenant} AND revoked_at IS NULL"
         )

@@ -119,6 +119,7 @@ pub struct Server {
     pub(crate) meta_tools: bool,
     pub(crate) tenant_only: bool,
     pub(crate) central_only: bool,
+    pub(crate) scope: crate::scope::Scope,
 }
 
 impl std::fmt::Debug for Server {
@@ -157,6 +158,7 @@ impl Server {
             meta_tools: true,
             tenant_only: false,
             central_only: false,
+            scope: crate::scope::Scope::Current,
         }
     }
 
@@ -280,6 +282,23 @@ impl Server {
         self
     }
 
+    /// Whose requests the server answers (with `tenancy`); others get 404:
+    ///
+    /// * [`Scope::Current`](crate::scope::Scope::Current) (default): every context, each request
+    ///   working on its own owner's rows (a tenant's on its domain, the central application's on
+    ///   a central domain);
+    /// * [`Scope::Central`](crate::scope::Scope::Central): central context only, a platform
+    ///   server for the central application's admins (same as [`central_only`](Self::central_only));
+    /// * [`Scope::Tenant(id)`](crate::scope::Scope::Tenant): that one tenant only.
+    ///
+    /// For "any tenant but not central" use [`tenant_only`](Self::tenant_only). A central server
+    /// and a tenant server can be mounted side by side at different paths.
+    #[must_use]
+    pub fn scope(mut self, scope: crate::scope::Scope) -> Self {
+        self.scope = scope;
+        self
+    }
+
     /// The name.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -324,7 +343,8 @@ impl Server {
             policy: self.policy,
             meta_tools: self.meta_tools,
             tenant_only: self.tenant_only,
-            central_only: self.central_only,
+            central_only: self.central_only || self.scope == crate::scope::Scope::Central,
+            scope: self.scope,
             catalogue,
         })
     }
@@ -355,6 +375,8 @@ pub struct ServerRuntime {
     pub tenant_only: bool,
     /// Central context only.
     pub central_only: bool,
+    /// Whose requests it answers.
+    pub scope: crate::scope::Scope,
     /// The indexed tools, resources and prompts.
     pub catalogue: Catalogue,
 }
@@ -370,6 +392,21 @@ impl std::fmt::Debug for ServerRuntime {
 }
 
 impl ServerRuntime {
+    /// Whether the server answers requests in the current context (tenant or central).
+    #[must_use]
+    pub fn serves_current(&self) -> bool {
+        let current = crate::tenant::current();
+        let central = current.is_empty();
+        if self.tenant_only && central || self.central_only && !central {
+            return false;
+        }
+        match &self.scope {
+            crate::scope::Scope::Tenant(id) => current == *id,
+            crate::scope::Scope::Central => central,
+            _ => true,
+        }
+    }
+
     /// `serverInfo`.
     #[must_use]
     pub fn info(&self) -> Value {
@@ -389,6 +426,25 @@ impl ServerRuntime {
         self.approval_mode == ApprovalMode::Approval
             && !crate::meta_tools::is_builtin(&tool.name)
             && self.policy.requires(tool, arguments)
+    }
+
+    /// Whether a call of `tool` with `arguments` must wait for approval under the owner's
+    /// `settings`: their approval rules first ([`McpSettings::approval_rule`]), then the server's
+    /// policy.
+    ///
+    /// [`McpSettings::approval_rule`]: crate::McpSettings::approval_rule
+    #[must_use]
+    pub fn needs_approval_with(
+        &self,
+        tool: &Tool,
+        arguments: &Value,
+        settings: &crate::settings::McpSettings,
+    ) -> bool {
+        self.approval_mode == ApprovalMode::Approval
+            && !crate::meta_tools::is_builtin(&tool.name)
+            && settings
+                .approval_rule(tool)
+                .unwrap_or_else(|| self.policy.requires(tool, arguments))
     }
 
     /// Whether a call of `tool` must carry `confirm: true`.

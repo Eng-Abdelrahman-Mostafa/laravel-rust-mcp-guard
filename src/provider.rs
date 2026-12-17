@@ -38,13 +38,11 @@ use crate::files::fetch::FetchPolicy;
 use crate::server::{Server, ServerRuntime};
 use crate::service::Mcp;
 
-laravel::db::migrations!(fn package_migrations = "database/migrations");
-
 /// The package's migrations, for applications that register them themselves after
-/// [`McpServiceProvider::without_migrations`].
+/// [`McpServiceProvider::without_migrations`]. Same as [`crate::migrations::all`].
 #[must_use]
 pub fn migrations() -> laravel::db::Migrations {
-    package_migrations()
+    crate::migrations::all()
 }
 
 /// Last path segments a server may not use, because the package's routes live there.
@@ -71,6 +69,7 @@ pub struct McpServiceProvider<U: McpUser> {
     schedule: bool,
     middleware: MiddlewareGroup,
     console_middleware: MiddlewareGroup,
+    settings: Option<crate::overrides::SettingsProviders>,
     _user: PhantomData<fn() -> U>,
 }
 
@@ -113,6 +112,7 @@ impl<U: McpUser> McpServiceProvider<U> {
             schedule: true,
             middleware: MiddlewareGroup::new(),
             console_middleware: MiddlewareGroup::new(),
+            settings: None,
             _user: PhantomData,
         }
     }
@@ -220,6 +220,17 @@ impl<U: McpUser> McpServiceProvider<U> {
     #[must_use]
     pub fn console_middleware(mut self, middleware: impl IntoMiddleware) -> Self {
         self.console_middleware = self.console_middleware.with(middleware);
+        self
+    }
+
+    /// Read per-owner settings (approval TTL and rules, rate limits, token lifetimes, retention)
+    /// from this provider, after the ones added before. Without any, every owner uses
+    /// [`McpConfig`]; nothing is read from tenants until a provider is registered (for a tenant's
+    /// `data.mcp` object, [`TenantDataSettings`](crate::overrides::TenantDataSettings)). See
+    /// [`McpSettings`](crate::McpSettings).
+    #[must_use]
+    pub fn settings(mut self, provider: impl crate::overrides::SettingsProvider) -> Self {
+        self.settings = Some(self.settings.take().unwrap_or_default().with(provider));
         self
     }
 
@@ -371,11 +382,13 @@ impl<U: McpUser> ServiceProvider for McpServiceProvider<U> {
         let notifier = self.notifier.clone();
         let scanner = self.scanner.clone();
         let fetch = self.fetch;
+        let settings = self.settings.clone().unwrap_or_default();
         app.singleton(move |container: Container| {
             let servers = servers.clone();
             let gate = gate.clone();
             let notifier = notifier.clone();
             let scanner = scanner.clone();
+            let settings = settings.clone();
             async move {
                 let config = container.config().section::<McpConfig>().clone();
                 Ok(Mcp {
@@ -388,11 +401,12 @@ impl<U: McpUser> ServiceProvider for McpServiceProvider<U> {
                     scanner,
                     fetch,
                     inflight: crate::service::Inflight::default(),
+                    settings,
                 })
             }
         });
         if self.migrations {
-            app.migrations().add(package_migrations());
+            app.migrations().add(crate::migrations::all());
         }
         app.commands().add::<crate::commands::Prune>();
         if self.schedule {
@@ -401,10 +415,14 @@ impl<U: McpUser> ServiceProvider for McpServiceProvider<U> {
         self.register_routes(app, &config);
     }
 
-    async fn boot(&self, _app: &Container) -> laravel::Result<()> {
+    async fn boot(&self, app: &Container) -> laravel::Result<()> {
         if let Some(error) = self.errors.first() {
             return Err(laravel::Error::msg(format!("MCP: {error}")));
         }
+        if let Some(error) = &app.config().section::<McpConfig>().storage_error {
+            return Err(laravel::Error::msg(format!("MCP: {error}")));
+        }
+        crate::db::remember_central_connection(app).await;
         if self.servers.is_empty() {
             return Err(laravel::Error::msg(
                 "MCP: McpServiceProvider has no servers; add one with .server(mcp::Server::new(\"default\").discover())",

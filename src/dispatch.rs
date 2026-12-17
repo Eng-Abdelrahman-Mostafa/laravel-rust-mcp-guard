@@ -31,6 +31,8 @@ pub(crate) struct Call {
     pub(crate) base_url: String,
     pub(crate) progress: Option<(Value, UnboundedSender<Value>)>,
     pub(crate) cancel: CancellationToken,
+    /// The settings in effect for the request's owner.
+    pub(crate) settings: crate::settings::McpSettings,
     memo: Mutex<HashMap<String, bool>>,
 }
 
@@ -46,7 +48,9 @@ impl Call {
         ip: Option<String>,
         base_url: String,
     ) -> Self {
+        let settings = crate::settings::McpSettings::from_config(&service.config);
         Self {
+            settings,
             service,
             server,
             principal: Arc::new(principal),
@@ -370,7 +374,7 @@ pub(crate) fn call_tool<'a>(
 
         match crate::limit::tool_call(
             call.principal.token_id,
-            call.service.config.rate_limit_per_minute,
+            call.settings.rate_limit_per_minute,
             name,
             tool.rate_limit,
         )
@@ -427,7 +431,10 @@ pub(crate) fn call_tool<'a>(
             return Ok(error_result(error.safe_message()));
         }
 
-        if call.server.needs_approval(&tool, &arguments) {
+        if call
+            .server
+            .needs_approval_with(&tool, &arguments, &call.settings)
+        {
             let outcome = crate::approval::gate(call, &tool, &arguments, &retry).await;
             return match outcome {
                 Ok(answer) => {

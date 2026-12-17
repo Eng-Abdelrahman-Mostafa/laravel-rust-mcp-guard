@@ -41,7 +41,8 @@ dangerous actions, safe file transfer, and an audit log.
 - [Files](#files)
 - [Audit log and rate limits](#audit-log-and-rate-limits)
 - [Admin API](#admin-api)
-- [Tenancy](#tenancy)
+- [Tenancy and scopes](#tenancy-and-scopes)
+- [Per-tenant settings](#per-tenant-settings)
 - [Configuration](#configuration)
 - [Pruning](#pruning)
 - [Routes](#routes)
@@ -679,34 +680,158 @@ All in the `web` group with the session user. A user sees their own; a user with
 | GET | `/mcp/notifications` | The inbox |
 | POST | `/mcp/notifications/read` | Mark read |
 
-## Tenancy
+## Tenancy and scopes
 
 ```toml
 laravel-rust-mcp-guard = { version = "0.1", features = ["tenancy"] }
 ```
+
+The package works for the central application, for tenants, or both at once. Every row carries
+its owner in `tenant_id` (`''` for the central application), and every query filters on it.
 
 ```rust,no_run
 # #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
 # impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
 # use mcp::{McpServiceProvider, Server};
 # fn demo() -> McpServiceProvider<User> {
+use mcp::scope::Scope;
 use tenancy::middleware::InitializeTenancy;
 
 McpServiceProvider::<User>::new()
-    .server(Server::new("default").discover())
+    // Each tenant's assistant, on the tenant's own domain.
+    .server(Server::new("default").discover().tenant_only())
+    // The platform's assistant, on a central domain only.
+    .server(Server::new("platform").path("/mcp/platform").scope(Scope::Central))
     .middleware(InitializeTenancy::new().universal())         // the endpoint, OAuth, files
     .console_middleware(InitializeTenancy::new().universal()) // approvals, tokens, admin
 # }
 # fn main() {}
 ```
 
-- Every row carries the tenant id (`''` in central context) and every query is scoped to the
-  current tenant. The package's tables are central tables: queries use the tenancy
-  configuration's central connection, so they work with database-per-tenant isolation too.
-- A token minted in one tenant gets 401 in another. Approvals run in the tenant that asked.
-  Download links don't work on another tenant's domain. Files live under `tenants/{id}/`.
-- `Server::tenant_only()` and `Server::central_only()` mount a server for one side only.
-- `mcp::tenant::spawn(future)` keeps the tenant in background work.
+`Server::scope` says whose requests a server answers; others get 404:
+
+| Scope | Answers |
+| --- | --- |
+| `Scope::Current` (default) | every context, each request working on its own owner's rows |
+| `Scope::Central` | central domains only (same as `.central_only()`) |
+| `Scope::tenant("acme")` | that one tenant only |
+
+`.tenant_only()` (any tenant, not central) and `.central_only()` keep working. A token minted for
+one owner gets 401 for another. Approvals run in the tenant that asked. Download links don't work
+on another tenant's domain. Files live under `tenants/{id}/`. `mcp::tenant::spawn(future)` keeps
+the tenant in background work.
+
+`mcp::scope::Scope` (`Current`, `Central`, `Tenant(id)`) is the owner scope. `mcp::Scope` at the
+crate root is still what a *token* may reach (`Full` or `Limited`); the names are kept for
+compatibility. `mcp::Owner` is the owner a scope resolves to (`Central` or `Tenant(id)`).
+
+### Where the rows live
+
+`MCP_STORAGE` chooses (`McpConfig::storage`, `mcp::Storage`):
+
+| `MCP_STORAGE` | Rows | Migrations |
+| --- | --- | --- |
+| `central` (default) | every owner's rows in the central database, on the `Tenancy` service's central connection | central only (the provider registers them) |
+| `scoped` | each owner's rows on its own connection: a tenant's in its database, the central application's centrally | `mcp::migrations::tenant()` in each tenant's migrations too |
+
+With one shared database (`TENANCY_ISOLATION=none`) both modes store everything in that database.
+With a database per tenant, `scoped` keeps a tenant's tokens, audit rows and approvals in its own
+database:
+
+```rust,no_run
+# fn demo() -> tenancy::TenancyServiceProvider {
+tenancy::TenancyServiceProvider::new().bootstrappers(|builder| {
+    builder
+        .default_bootstrappers()
+        .tenant_migrations(mcp::migrations::tenant())
+})
+# }
+# fn main() {}
+```
+
+The central connection is the one the `Tenancy` service uses, so
+`TenancyBuilder::central_connection("landlord")` is honoured as well as
+`TENANCY_CENTRAL_CONNECTION`.
+
+### Working on another owner's rows
+
+A platform console lists and revokes a tenant's tokens from central context; `Scope::run` enters
+the owner (and its database) for any other work:
+
+```rust,no_run
+use mcp::TokenStore;
+use mcp::scope::Scope;
+
+# async fn demo() -> laravel::Result<()> {
+let acme = Scope::tenant("acme");
+for token in TokenStore::list_in(&acme, None).await? {
+    TokenStore::revoke_in(&acme, token.id).await?;
+}
+let central = Scope::Central.run(TokenStore::list(None)).await??;
+# let _ = central;
+# Ok(())
+# }
+# fn main() {}
+```
+
+`Scope::parse("central" | "current" | "tenant:<id>")` reads a scope from text.
+
+## Per-tenant settings
+
+The values below can differ per owner. Each starts from `McpConfig` (the `MCP_*` variables), then
+takes the central application's values, then the tenant's (except keys the central application
+locks). Nothing is read from tenants until a provider is registered:
+
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+# use mcp::McpServiceProvider;
+# fn demo() -> McpServiceProvider<User> {
+use mcp::overrides::{DatabaseSettings, EnvSettings, TenantDataSettings};
+
+McpServiceProvider::<User>::new()
+    .settings(EnvSettings::new())        // MCP__APPROVAL_TTL_SECONDS, MCP__TENANT_7__…
+    .settings(TenantDataSettings::new()) // a tenant's `data.mcp` object
+    .settings(DatabaseSettings::new())   // a spatie/laravel-settings table, group `mcp`
+# }
+# fn main() {}
+```
+
+| Key | Overrides |
+| --- | --- |
+| `approval_ttl_seconds` | `MCP_APPROVAL_TTL` |
+| `approve_others_permission` | `MCP_APPROVE_PERMISSION` |
+| `rate_limit_per_minute`, `ip_rate_limit_per_minute` | `MCP_RATE_LIMIT`, `MCP_IP_RATE_LIMIT` |
+| `token_default_days`, `token_max_days`, `allow_never_expiring_tokens` | `MCP_TOKEN_DAYS`, `MCP_TOKEN_MAX_DAYS`, `MCP_TOKEN_ALLOW_NEVER` |
+| `oauth_access_ttl_seconds` | `MCP_OAUTH_ACCESS_TTL` |
+| `retention_days` | `MCP_RETENTION_DAYS` (each owner is pruned with its own) |
+| `approval_always` | tools that always wait for approval |
+| `approval_never` | tools that never do (tools marked `dangerous` in code still do) |
+
+Approval rules are lists of patterns: a tool name (`publish_post`), a prefix glob (`delete_*`),
+`group:<group>` or `category:<category>`. They apply to servers in `ApprovalMode::Approval`; a bare
+`*` is refused in `approval_never`. `MCP_MANAGE_PERMISSION` is not overridable.
+
+Every request uses its owner's values: the rate limits, the approval decision and lifetime, token
+and OAuth lifetimes, and who may decide others' approvals. An invalid value is logged and the
+configured one kept, except an invalid approval rule, which fails the request rather than let a
+tool run unapproved.
+
+```rust,no_run
+use mcp::McpSettings;
+use mcp::scope::Scope;
+
+# async fn demo() -> laravel::Result<()> {
+let acme = McpSettings::resolve(&Scope::tenant("acme")).await?;
+println!("{} seconds to approve", acme.approval_ttl_seconds);
+# Ok(())
+# }
+# fn main() {}
+```
+
+`DatabaseSettings::migrations()` creates the `settings` table (the same shape as
+`spatie/laravel-settings`); `.tenant_rows(TenantRows::CentralTable)` keeps tenants' rows in the
+central table under group `tenant:<id>:mcp`.
 
 ## Configuration
 
@@ -737,9 +862,10 @@ Read from the environment (`McpConfig`):
 | `MCP_RETENTION_DAYS` | `90` | Audit and spent-record retention |
 | `MCP_DISK` | (default disk) | Storage disk for uploads and downloads |
 | `MCP_REDACT_KEYS` | (none) | Comma-separated keys to redact, on top of the built-in list |
+| `MCP_STORAGE` | `central` | `central` or `scoped`: where the rows live (see [Tenancy and scopes](#tenancy-and-scopes)) |
 
 Provider options: `.gate(..)`, `.spatie(guard)`, `.notifier(..)`, `.scanner(..)`,
-`.fetch_policy(..)`, `.middleware(..)`, `.console_middleware(..)`, `.without_migrations()` (then
+`.fetch_policy(..)`, `.settings(..)`, `.middleware(..)`, `.console_middleware(..)`, `.without_migrations()` (then
 register `mcp::provider::migrations()` yourself), `.without_console_routes()`,
 `.without_schedule()`.
 
@@ -754,7 +880,11 @@ with their bytes.
 ```text
 cargo run -- mcp:prune --dry-run      # count only
 cargo run -- mcp:prune --days 30      # keep 30 days (at least 1)
+cargo run -- mcp:prune --scope tenant:acme   # one owner (`central`, `tenant:<id>`, `all`)
 ```
+
+Each owner is pruned where its rows live, with its own `retention_days`; one failing owner (a
+tenant database without the tables) is reported and the others are still pruned.
 
 ## Routes
 

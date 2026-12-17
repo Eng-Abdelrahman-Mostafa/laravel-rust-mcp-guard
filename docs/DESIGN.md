@@ -175,11 +175,30 @@ tools count their inner call [L5].
 
 Every table has a `tenant_id` column that is `''` in central context (and always without the
 `tenancy` feature); `tenant::current()` reads `tenancy::current_id()` and every query adds
-`tenant_id = ?`. The package's tables are central tables: every query goes through
-`db::CENTRAL`, which uses the tenancy configuration's central connection (or the application's
-default connection as configured, before a bootstrapper switches it), so they keep working under
-`DatabasePerTenant`. Tokens store their tenant; a mismatch is 401. The executor re-enters the
-tenant with `tenancy::run` [L8].
+`tenant_id = ?`. Every query goes through `db::CENTRAL`, whose connection depends on
+`McpConfig::storage`:
+
+- `Storage::Central` (default): the `Tenancy` service's central connection. Its name is recorded
+  per application at boot from `Tenancy::central_connection()`, so `TenancyBuilder::central_connection`
+  and `TENANCY_CENTRAL_CONNECTION` agree (reading `TenancyConfig` alone missed the builder's). The
+  tables keep working under database-per-tenant isolation after a bootstrapper switched the default.
+- `Storage::Scoped`: the current scope's default connection, so a tenant's rows land in its own
+  database and the central application's centrally. Cross-owner work enters the owner first
+  (`scope::Scope::run`, `tenant::within`); the connection is chosen when a query is built, so it
+  is built inside the scope's future.
+
+The `tenant_id` filter stays in both modes, so a shared database (or a misrouted query) never mixes
+owners. Tokens store their tenant; a mismatch is 401. The executor re-enters the tenant with
+`tenancy::run` [L8].
+
+`scope::Scope` (`Current`, `Central`, `Tenant(id)`) and `Owner`, and the layered settings in
+`overrides` (`SettingsProvider`: static, environment, tenant data, a spatie settings table, cached),
+are the same core as the other packages of the family. `McpSettings` is resolved per request from
+`McpConfig` plus the providers' values for the request's owner; `Call` carries it, and dispatch
+consults its `approval_always`/`approval_never` rules before the server's `ApprovalPolicy`
+(`ApprovalRule::Always` tools can't be exempted). `Server::scope` narrows which owner a server
+answers; `tenant_only`/`central_only` remain. `mcp:prune` lists owners (the tenancy store in
+scoped storage, the distinct `tenant_id`s otherwise) and prunes each where its rows live.
 
 ## 8. Tables
 
@@ -206,3 +225,11 @@ the `tenancy` tests (domain identification, isolation `none`). `tests/postgres.r
 package's SQL end to end on every available backend: SQLite, and PostgreSQL at
 `MCP_TEST_POSTGRES_URL` (or the local server as the current user); it skips PostgreSQL when it
 isn't reachable, and `MCP_TEST_STRICT=1` turns a skip into a failure for CI.
+
+`tests/scopes.rs` runs every layout on every backend: one shared database and a database per
+tenant (provisioned with `tenancy::testing`), each with central and scoped storage. It checks
+where rows physically land (a scoped tenant's token is absent centrally and present in its
+database; with central storage the tenant database has no MCP tables), a central and a tenant
+server side by side, `join!` across owners and `tenancy::spawn`, and per-tenant approval rules,
+lifetimes and rate limits on the request path. `tests/overrides_db.rs` covers the settings table,
+and `tests/central_connection.rs` (its own binary) the builder's central connection.
