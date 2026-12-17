@@ -13,6 +13,32 @@
 
 use laravel::config::Env;
 
+/// Where the package's rows live. `MCP_STORAGE=central|scoped`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Storage {
+    /// Every row in the central database, told apart by `tenant_id`, whatever the tenancy
+    /// layout. The tables exist only centrally. Default.
+    #[default]
+    Central,
+    /// Each owner's rows on its own connection: a tenant's in its database (with
+    /// database-per-tenant isolation), the central application's centrally. The tables exist in
+    /// both places (`tenants:migrate` with [`migrations::tenant`](crate::migrations::tenant)).
+    Scoped,
+}
+
+impl Storage {
+    /// Parse `central` or `scoped`.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Storage> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "central" => Some(Storage::Central),
+            "scoped" | "tenant" => Some(Storage::Scoped),
+            _ => None,
+        }
+    }
+}
+
 /// Settings shared by every MCP server of the application.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -79,6 +105,10 @@ pub struct McpConfig {
     pub redact_keys: Vec<String>,
     /// The storage disk for uploads and downloads; `None` is the default disk. `MCP_DISK`.
     pub disk: Option<String>,
+    /// Where the rows live. `MCP_STORAGE`.
+    pub storage: Storage,
+    /// An `MCP_STORAGE` value that didn't parse; the provider refuses to boot with it.
+    pub(crate) storage_error: Option<String>,
 }
 
 impl Default for McpConfig {
@@ -113,6 +143,8 @@ impl Default for McpConfig {
                 .map(|key| (*key).to_owned())
                 .collect(),
             disk: None,
+            storage: Storage::Central,
+            storage_error: None,
         }
     }
 }
@@ -162,6 +194,16 @@ impl McpConfig {
         config.approval_url = env.get("MCP_APPROVAL_URL");
         set(env, "MCP_ROUTE_PREFIX", &mut config.route_prefix);
         config.disk = env.get("MCP_DISK");
+        if let Some(storage) = env.get::<String>("MCP_STORAGE") {
+            match Storage::parse(&storage) {
+                Some(storage) => config.storage = storage,
+                None => {
+                    config.storage_error = Some(format!(
+                        "MCP_STORAGE must be `central` or `scoped`, not `{storage}`"
+                    ));
+                }
+            }
+        }
         if let Some(keys) = env.get::<String>("MCP_REDACT_KEYS") {
             for key in split_list(&keys) {
                 let key = key.to_ascii_lowercase();

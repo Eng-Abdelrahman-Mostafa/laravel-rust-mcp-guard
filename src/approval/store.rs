@@ -423,10 +423,22 @@ impl ApprovalStore {
     ///
     /// Fails when the database fails.
     pub async fn expire_stale() -> laravel::Result<Vec<Approval>> {
+        Self::expire_stale_of(None).await
+    }
+
+    /// [`expire_stale`](Self::expire_stale) limited to one owner's rows (`Some("")` for the
+    /// central application's, `None` for every owner's) on the current package connection.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database fails.
+    pub async fn expire_stale_of(tenant: Option<&str>) -> laravel::Result<Vec<Approval>> {
         let at = now();
+        let every = i64::from(tenant.is_none());
+        let tenant = tenant.unwrap_or_default().to_owned();
         let rows = db::query!(
             crate::db::CENTRAL,
-            "SELECT * FROM mcp_approvals WHERE status = 'pending' AND expires_at <= {at}"
+            "SELECT * FROM mcp_approvals WHERE status = 'pending' AND expires_at <= {at} AND ({every} = 1 OR tenant_id = {tenant})"
         )
         .select()
         .await?;

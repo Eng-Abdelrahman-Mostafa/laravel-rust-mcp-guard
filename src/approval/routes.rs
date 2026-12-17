@@ -39,11 +39,11 @@ pub(crate) fn base_url(request: &Request) -> String {
 }
 
 async fn may_see_all<U: McpUser>(service: &Mcp, user: &U) -> laravel::Result<bool> {
-    let Some(permission) = &service.config.approve_others_permission else {
+    let Some(permission) = service.current_settings().await?.approve_others_permission else {
         return Ok(false);
     };
     let subject = PermissionSubject::new(user.mcp_id(), U::MORPH, crate::tenant::current());
-    service.user_can(&subject, permission).await
+    service.user_can(&subject, &permission).await
 }
 
 /// `GET /mcp/approvals`.

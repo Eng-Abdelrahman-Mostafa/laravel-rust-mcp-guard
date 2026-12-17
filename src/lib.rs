@@ -52,15 +52,19 @@ pub mod error;
 pub mod files;
 pub mod limit;
 pub mod meta_tools;
+pub mod migrations;
 pub mod notify;
 pub mod oauth;
+pub mod overrides;
 pub mod prompt;
 pub mod protocol;
 pub mod provider;
 pub mod resource;
 pub mod schema;
+pub mod scope;
 pub mod server;
 pub mod service;
+pub mod settings;
 pub mod tenant;
 pub mod tool;
 
@@ -68,7 +72,7 @@ pub use approval::{Approval, ApprovalNotifier, notifier_fn};
 #[cfg(feature = "permission")]
 pub use auth::SpatieGate;
 pub use auth::{McpUser, PermissionGate, PermissionSubject, Principal, Scope, TokenStore, gate_fn};
-pub use config::McpConfig;
+pub use config::{McpConfig, Storage};
 pub use context::{ClientInfo, Elicited, ToolContext};
 pub use error::{ToolError, ToolResult};
 pub use files::{
@@ -79,8 +83,10 @@ pub use prompt::Prompt;
 pub use protocol::{CallToolResult, Content, PromptMessage, PromptResult, ResourceContents, Role};
 pub use provider::McpServiceProvider;
 pub use resource::Resource;
+pub use scope::Owner;
 pub use server::{ApprovalMode, ApprovalPolicy, Server};
 pub use service::Mcp;
+pub use settings::McpSettings;
 /// The `spatie-laravel-permission` version [`SpatieGate`] is built against (`permission`
 /// feature), so the application registers its provider and creates roles with the same types:
 /// `mcp::spatie_permission::service_provider::<User, mcp::spatie_permission::Role>()`.

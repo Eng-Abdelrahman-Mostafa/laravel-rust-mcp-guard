@@ -34,9 +34,8 @@ fn subject_of<U: McpUser>(user: &U) -> PermissionSubject {
 }
 
 async fn manages<U: McpUser>(service: &Mcp, user: &U) -> laravel::Result<bool> {
-    service
-        .user_can(&subject_of(user), &service.config.manage_permission)
-        .await
+    let permission = service.current_settings().await?.manage_permission;
+    service.user_can(&subject_of(user), &permission).await
 }
 
 /// Every capability group of every server, with the permissions their items require.
@@ -152,7 +151,7 @@ pub async fn create_token<U: McpUser>(
         Some(scope) => serde_json::from_value(scope.clone())
             .map_err(|_| laravel::abort_with(422, "The scope is invalid."))?,
     };
-    let config = &service.config;
+    let config = service.current_settings().await?;
     let days = match body.get("expires_in_days") {
         None => Some(config.token_default_days),
         Some(Value::Null) if config.allow_never_expiring_tokens => None,
@@ -239,7 +238,7 @@ pub async fn catalogue<U: McpUser>(
             "held_permissions": allowed,
         }));
     }
-    let config = &service.config;
+    let config = service.current_settings().await?;
     Ok(Json(json!({
         "groups": groups,
         "token_default_days": config.token_default_days,

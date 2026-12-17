@@ -532,6 +532,7 @@ pub async fn authorize<U: McpUser>(auth: Auth<U>, request: Request) -> laravel::
         })
         .collect();
     let config = &service.config;
+    let settings = service.current_settings().await?;
     let page = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect {client}</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#1f2933}}fieldset{{border:1px solid #cbd2d9;border-radius:6px;margin:1rem 0}}button{{padding:.55rem 1.1rem;border-radius:6px;border:1px solid #9aa5b1;background:#fff;cursor:pointer;margin-right:.5rem}}button.allow{{background:#0b6e4f;color:#fff;border-color:#0b6e4f}}</style></head>
@@ -555,8 +556,8 @@ pub async fn authorize<U: McpUser>(auth: Auth<U>, request: Request) -> laravel::
         } else {
             " checked"
         },
-        max_days = config.token_max_days,
-        default_days = config.token_default_days,
+        max_days = settings.token_max_days,
+        default_days = settings.token_default_days,
     );
     Ok(page
         .with_header("content-type", "text/html; charset=utf-8")
@@ -620,17 +621,17 @@ pub async fn decide<U: McpUser>(auth: Auth<U>, request: Request) -> laravel::Res
     if let Err(message) = crate::admin::validate_scope(&service, &subject, &scope).await? {
         return Ok(error_page(&message));
     }
-    let config = &service.config;
+    let settings = service.current_settings().await?;
     let days: i64 = params
         .get("days")
         .and_then(|days| days.parse().ok())
-        .unwrap_or(config.token_default_days)
-        .clamp(1, config.token_max_days);
+        .unwrap_or(settings.token_default_days)
+        .clamp(1, settings.token_max_days);
     let code = crate::crypto::random_token(32);
     let code_hash = crate::crypto::sha256_hex(code.as_bytes());
     let tenant = crate::tenant::current();
     let at = now();
-    let expires = at + config.oauth_code_ttl_seconds.max(10);
+    let expires = at + service.config.oauth_code_ttl_seconds.max(10);
     let scope_json = serde_json::to_string(&scope)?;
     let user_id = user.mcp_id();
     let user_type = U::MORPH;
@@ -765,7 +766,8 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
                 permissions: Default::default(),
                 groups: Default::default(),
             });
-            let days: i64 = opt(&row, "token_days").unwrap_or(service.config.token_default_days);
+            let settings = service.current_settings().await?;
+            let days: i64 = opt(&row, "token_days").unwrap_or(settings.token_default_days);
             let client_name = find_client(&service, client_id)
                 .await?
                 .map_or_else(|| client_id.to_owned(), |client| client.name);
@@ -774,7 +776,7 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
                 row.try_get::<String>("user_type")?,
                 client_name,
                 scope,
-                Some(at + service.config.oauth_access_ttl_seconds.max(60)),
+                Some(at + settings.oauth_access_ttl_seconds.max(60)),
             );
             new.source = TokenSource::OAuth;
             new.client_id = Some(client_id.to_owned());
@@ -801,9 +803,8 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
                     "refresh_token and client_id are required.",
                 ));
             };
-            match TokenStore::refresh(refresh, service.config.oauth_access_ttl_seconds.max(60))
-                .await?
-            {
+            let ttl = service.current_settings().await?.oauth_access_ttl_seconds;
+            match TokenStore::refresh(refresh, ttl.max(60)).await? {
                 Refreshed::Rotated(issued)
                     if issued.record.client_id.as_deref() == Some(client_id) =>
                 {

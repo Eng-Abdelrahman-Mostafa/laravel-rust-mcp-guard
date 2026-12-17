@@ -21,9 +21,9 @@ name = "mcp"
 
 [features]
 default = ["postgres"]
-postgres = ["laravel-rust/database-postgres"]
-mysql = ["laravel-rust/database-mysql"]
-sqlite = ["laravel-rust/database-sqlite"]
+postgres = ["laravel-rust/database-postgres", "laravel-rust-tenants?/postgres"]
+mysql = ["laravel-rust/database-mysql", "laravel-rust-tenants?/mysql"]
+sqlite = ["laravel-rust/database-sqlite", "laravel-rust-tenants?/sqlite"]
 # Required permissions on tools and token scopes checked against spatie-laravel-permission.
 permission = ["dep:spatie-laravel-permission"]
 # Tenant-aware servers through laravel-rust-tenants.
@@ -34,6 +34,7 @@ laravel-rust = { version = "=0.3.0", default-features = false, features = ["data
 laravel-rust-mcp-guard-macros = { version = "=0.1.0", path = "macros" }
 spatie-laravel-permission = { version = "=0.1.5", optional = true }
 laravel-rust-tenants = { version = "0.4", default-features = false, optional = true }
+async-trait = "0.1"
 base64 = "0.22"
 futures = "0.3"
 hmac = "0.12"

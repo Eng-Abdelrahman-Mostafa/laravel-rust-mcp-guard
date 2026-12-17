@@ -80,11 +80,17 @@ mod tests {
 
 /// The connection that holds the package's tables, for `db::query!(CENTRAL, "...")`.
 ///
-/// The tables are central: rows carry a `tenant_id` instead of living in each tenant's database.
-/// Under the `tenancy` feature this is the central connection (`TENANCY_CENTRAL_CONNECTION`, or the
-/// application's default connection as configured), so the package keeps working inside a tenant
-/// whose scope switched the default connection to the tenant's database. Without it, the default
-/// connection.
+/// With [`Storage::Central`](crate::Storage::Central) (the default) the tables are central: rows
+/// carry a `tenant_id` instead of living in each tenant's database. Under the `tenancy` feature
+/// this is the central connection (the `Tenancy` service's, which honours both
+/// `TENANCY_CENTRAL_CONNECTION` and `TenancyBuilder::central_connection`), so the package keeps
+/// working inside a tenant whose scope switched the default connection to the tenant's database.
+/// Without it, the default connection.
+///
+/// With [`Storage::Scoped`](crate::Storage::Scoped) it is the current scope's default
+/// connection: the tenant's database inside a tenant scope, the central one in central context.
+/// Code that works on another owner's rows enters that owner first
+/// ([`Scope::run`](crate::scope::Scope::run), [`tenant::within`](crate::tenant::within)).
 pub const CENTRAL: Central = Central;
 
 /// See [`CENTRAL`].
@@ -92,8 +98,11 @@ pub const CENTRAL: Central = Central;
 pub struct Central;
 
 impl Central {
-    /// Start a query on the central connection (the `db::query!` macro calls this).
+    /// Start a query on the package's connection (the `db::query!` macro calls this).
     pub fn query(&self, sql: &'static str) -> laravel::db::Query<'static> {
+        if scoped_storage() {
+            return laravel::db::__query_default_connection();
+        }
         match central_connection() {
             Some(connection) => connection.query(sql),
             None => laravel::db::__query_default_connection(),
@@ -101,16 +110,66 @@ impl Central {
     }
 }
 
+/// The package's connection as a handle (see [`CENTRAL`]).
+///
+/// # Errors
+///
+/// Fails when the connection isn't defined.
+pub fn connection() -> laravel::Result<laravel::db::Connection> {
+    if !scoped_storage()
+        && let Some(connection) = central_connection()
+    {
+        return Ok(connection);
+    }
+    laravel::db::default_connection()
+}
+
+/// Whether the configured storage is [`Storage::Scoped`](crate::Storage::Scoped).
+pub(crate) fn scoped_storage() -> bool {
+    laravel::context::Context::current().is_some()
+        && laravel::config()
+            .get::<crate::McpConfig>()
+            .is_some_and(|config| config.storage == crate::Storage::Scoped)
+}
+
+/// The central connection name the `Tenancy` service settled on, recorded at boot.
+#[cfg(feature = "tenancy")]
+static CENTRAL_NAME: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Record the `Tenancy` service's central connection name (called by the provider at boot).
+#[cfg(feature = "tenancy")]
+pub(crate) async fn remember_central_connection(app: &laravel::container::Container) {
+    if let Ok(tenancy) = app.resolve::<tenancy::Tenancy>().await {
+        *CENTRAL_NAME
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(tenancy.central_connection());
+    }
+}
+
+/// Record the central connection name (nothing to do without `tenancy`).
+#[cfg(not(feature = "tenancy"))]
+pub(crate) async fn remember_central_connection(_app: &laravel::container::Container) {}
+
 #[cfg(feature = "tenancy")]
 fn central_connection() -> Option<laravel::db::Connection> {
-    let config = laravel::config();
-    let tenancy = config.get::<tenancy::TenancyConfig>()?;
-    let name = tenancy.central_connection.clone().unwrap_or_else(|| {
-        config
-            .section::<laravel::config::database::Database>()
-            .default
-            .clone()
-    });
+    let recorded = CENTRAL_NAME
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let name = match recorded {
+        Some(name) => name,
+        None => {
+            let config = laravel::config();
+            let tenancy = config.get::<tenancy::TenancyConfig>()?;
+            tenancy.central_connection.clone().unwrap_or_else(|| {
+                config
+                    .section::<laravel::config::database::Database>()
+                    .default
+                    .clone()
+            })
+        }
+    };
     laravel::db::connection(&name).ok()
 }
 
