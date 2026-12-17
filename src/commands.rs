@@ -51,36 +51,33 @@ pub async fn prune(retention_days: i64, disk: Option<&str>) -> laravel::Result<P
         expired_approvals: crate::approval::ApprovalStore::expire_stale().await?,
         ..Pruned::default()
     };
-    pruned.tool_calls = db::query!("DELETE FROM mcp_tool_calls WHERE created_at < {cutoff}")
+    pruned.tool_calls = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_tool_calls WHERE created_at < {cutoff}")
         .update()
         .await?;
-    pruned.connections = db::query!("DELETE FROM mcp_connections WHERE last_seen_at < {cutoff}")
+    pruned.connections = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_connections WHERE last_seen_at < {cutoff}")
         .update()
         .await?;
-    pruned.approvals = db::query!(
-        "DELETE FROM mcp_approvals WHERE status IN ('executed', 'failed', 'rejected', 'expired', 'cancelled') AND updated_at < {cutoff}"
+    pruned.approvals = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_approvals WHERE status IN ('executed', 'failed', 'rejected', 'expired', 'cancelled') AND updated_at < {cutoff}"
     )
     .update()
     .await?;
-    pruned.notifications = db::query!(
-        "DELETE FROM mcp_notifications WHERE read_at IS NOT NULL AND read_at < {cutoff}"
+    pruned.notifications = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_notifications WHERE read_at IS NOT NULL AND read_at < {cutoff}"
     )
     .update()
     .await?;
-    pruned.states = db::query!("DELETE FROM mcp_used_states WHERE expires_at < {at}")
+    pruned.states = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_used_states WHERE expires_at < {at}")
         .update()
         .await?;
-    pruned.codes = db::query!("DELETE FROM mcp_oauth_codes WHERE expires_at < {cutoff} OR (used_at IS NOT NULL AND used_at < {cutoff})")
+    pruned.codes = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_oauth_codes WHERE expires_at < {cutoff} OR (used_at IS NOT NULL AND used_at < {cutoff})")
         .update()
         .await?;
-    pruned.tokens = db::query!(
-        "DELETE FROM mcp_tokens WHERE (revoked_at IS NOT NULL AND revoked_at < {cutoff})
+    pruned.tokens = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_tokens WHERE (revoked_at IS NOT NULL AND revoked_at < {cutoff})
             OR (expires_at IS NOT NULL AND expires_at < {cutoff} AND (refresh_expires_at IS NULL OR refresh_expires_at < {cutoff}))"
     )
     .update()
     .await?;
     let stale = at - 86_400;
-    let uploads = db::query!("SELECT id, path FROM mcp_uploads WHERE expires_at < {stale}")
+    let uploads = db::query!(crate::db::CENTRAL, "SELECT id, path FROM mcp_uploads WHERE expires_at < {stale}")
         .select()
         .await?;
     if !uploads.is_empty() {
@@ -91,7 +88,7 @@ pub async fn prune(retention_days: i64, disk: Option<&str>) -> laravel::Result<P
             if disk.exists(&path).await.unwrap_or(false) {
                 let _ = disk.delete(&path).await;
             }
-            pruned.uploads += db::query!("DELETE FROM mcp_uploads WHERE id = {id}")
+            pruned.uploads += db::query!(crate::db::CENTRAL, "DELETE FROM mcp_uploads WHERE id = {id}")
                 .update()
                 .await?;
         }

@@ -1,5 +1,8 @@
 //! The signed download and upload endpoints. They carry their own signatures, so they run
 //! without a session or a bearer token.
+//!
+//! A link works on the tenant's own domain and on a central domain (a route without tenant
+//! middleware), never on another tenant's domain.
 
 use laravel::http::{IntoResponse, Json, Request, Response};
 use laravel::routing::Params;
@@ -7,6 +10,11 @@ use serde_json::{Value, json};
 
 use crate::approval::routes::{query, service};
 use crate::db::now;
+
+fn foreign_tenant(tenant: &str) -> bool {
+    let current = crate::tenant::current();
+    !current.is_empty() && current != tenant
+}
 
 /// `GET /mcp/files/download?token=...`: stream a file a tool offered.
 pub async fn download(request: Request) -> laravel::Result<Response> {
@@ -18,12 +26,12 @@ pub async fn download(request: Request) -> laravel::Result<Response> {
     if expires <= now() {
         return Err(laravel::abort_with(410, "This download link has expired."));
     }
-    if text("t").unwrap_or_default() != crate::tenant::current() {
+    let tenant = text("t").unwrap_or_default();
+    if foreign_tenant(&tenant) {
         return Err(laravel::abort(404));
     }
-    let path = crate::files::clean_path(&text("p").unwrap_or_default())
-        .map_err(|_| laravel::abort(404))?;
-    let prefix = crate::tenant::storage_prefix();
+    let path = crate::files::clean_path(&text("p").unwrap_or_default()).map_err(|_| laravel::abort(404))?;
+    let prefix = crate::tenant::storage_prefix_of(&tenant);
     if !prefix.is_empty() && !path.starts_with(&prefix) {
         return Err(laravel::abort(404));
     }
@@ -41,7 +49,8 @@ pub async fn download(request: Request) -> laravel::Result<Response> {
     Ok(response
         .into_response()
         .with_header("cache-control", "private, no-store")
-        .with_header("x-content-type-options", "nosniff"))
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("content-security-policy", "default-src 'none'; sandbox"))
 }
 
 /// `PUT /mcp/files/upload/{id}?expires=..&signature=..`: receive the bytes of a presigned upload.
@@ -59,13 +68,14 @@ pub async fn upload(Params(id): Params<String>, request: Request) -> laravel::Re
     if expires <= now() {
         return Err(laravel::abort_with(410, "This upload URL has expired."));
     }
-    let tenant = crate::tenant::current();
-    let row = laravel::db::query!(
-        "SELECT * FROM mcp_uploads WHERE id = {id} AND tenant_id = {tenant} AND status = 'pending'"
-    )
-    .select_one()
-    .await?
-    .ok_or_else(|| laravel::abort(404))?;
+    let row = laravel::db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_uploads WHERE id = {id} AND status = 'pending'")
+        .select_one()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let tenant: String = row.try_get("tenant_id")?;
+    if foreign_tenant(&tenant) {
+        return Err(laravel::abort(404));
+    }
     let path: String = row.try_get("path")?;
     let filename: String = row.try_get("filename")?;
     let max_bytes: i64 = row.try_get("max_bytes")?;
@@ -75,10 +85,7 @@ pub async fn upload(Params(id): Params<String>, request: Request) -> laravel::Re
         return Err(laravel::abort_with(422, "The upload is empty."));
     }
     if body.len() as u64 > u64::try_from(max_bytes).unwrap_or(0) {
-        return Err(laravel::abort_with(
-            413,
-            format!("Uploads are limited to {max_bytes} bytes."),
-        ));
+        return Err(laravel::abort_with(413, format!("Uploads are limited to {max_bytes} bytes.")));
     }
     let claimed = request
         .header("content-type")
@@ -89,25 +96,19 @@ pub async fn upload(Params(id): Params<String>, request: Request) -> laravel::Re
     let mut rules = crate::files::FileRules::new();
     rules.mime_types = allowed;
     if !rules.accepts(&mime) {
-        return Err(laravel::abort_with(
-            415,
-            format!("{mime} files aren't accepted."),
-        ));
+        return Err(laravel::abort_with(415, format!("{mime} files aren't accepted.")));
     }
     let disk = super::disk(service.config.disk.as_deref())?;
     disk.put(&path, body.to_vec()).await?;
     let size = i64::try_from(body.len()).unwrap_or(i64::MAX);
-    let changed = laravel::db::query!(
+    let changed = laravel::db::query!(crate::db::CENTRAL,
         "UPDATE mcp_uploads SET status = 'uploaded', size = {size}, mime_type = {mime} WHERE id = {id} AND status = 'pending'"
     )
     .update()
     .await?;
     if changed != 1 {
         let _ = disk.delete(&path).await;
-        return Err(laravel::abort_with(
-            409,
-            "This upload was already completed.",
-        ));
+        return Err(laravel::abort_with(409, "This upload was already completed."));
     }
     Ok(Json(json!({ "upload_id": id, "size": size, "mime_type": mime })).into_response())
 }

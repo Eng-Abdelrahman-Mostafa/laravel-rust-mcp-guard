@@ -77,3 +77,42 @@ mod tests {
         assert_eq!(json(None), Value::Null);
     }
 }
+
+/// The connection that holds the package's tables, for `db::query!(CENTRAL, "...")`.
+///
+/// The tables are central: rows carry a `tenant_id` instead of living in each tenant's database.
+/// Under the `tenancy` feature this is the central connection (`TENANCY_CENTRAL_CONNECTION`, or the
+/// application's default connection as configured), so the package keeps working inside a tenant
+/// whose scope switched the default connection to the tenant's database. Without it, the default
+/// connection.
+pub const CENTRAL: Central = Central;
+
+/// See [`CENTRAL`].
+#[derive(Debug, Clone, Copy)]
+pub struct Central;
+
+impl Central {
+    /// Start a query on the central connection (the `db::query!` macro calls this).
+    pub fn query(&self, sql: &'static str) -> laravel::db::Query<'static> {
+        match central_connection() {
+            Some(connection) => connection.query(sql),
+            None => laravel::db::__query_default_connection(),
+        }
+    }
+}
+
+#[cfg(feature = "tenancy")]
+fn central_connection() -> Option<laravel::db::Connection> {
+    let config = laravel::config();
+    let tenancy = config.get::<tenancy::TenancyConfig>()?;
+    let name = tenancy
+        .central_connection
+        .clone()
+        .unwrap_or_else(|| config.section::<laravel::config::database::Database>().default.clone());
+    laravel::db::connection(&name).ok()
+}
+
+#[cfg(not(feature = "tenancy"))]
+fn central_connection() -> Option<laravel::db::Connection> {
+    None
+}

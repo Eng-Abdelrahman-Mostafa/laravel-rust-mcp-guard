@@ -25,7 +25,7 @@ use std::sync::Arc;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
-use laravel::http::Method;
+use laravel::http::{IntoMiddleware, Method, MiddlewareGroup};
 use laravel::http::middleware::LimitBody;
 
 use crate::approval::ApprovalNotifier;
@@ -47,6 +47,17 @@ pub fn migrations() -> laravel::db::Migrations {
     package_migrations()
 }
 
+/// Last path segments a server may not use, because the package's routes live there.
+const RESERVED: &[&str] = &[
+    "approvals",
+    "notifications",
+    "tokens",
+    "catalogue",
+    "admin",
+    "oauth",
+    "files",
+];
+
 /// Mounts MCP in a Laravel Rust application for the user type `U`.
 pub struct McpServiceProvider<U: McpUser> {
     servers: Vec<Arc<ServerRuntime>>,
@@ -58,6 +69,8 @@ pub struct McpServiceProvider<U: McpUser> {
     migrations: bool,
     console_routes: bool,
     schedule: bool,
+    middleware: MiddlewareGroup,
+    console_middleware: MiddlewareGroup,
     _user: PhantomData<fn() -> U>,
 }
 
@@ -98,15 +111,24 @@ impl<U: McpUser> McpServiceProvider<U> {
             migrations: true,
             console_routes: true,
             schedule: true,
+            middleware: MiddlewareGroup::new(),
+            console_middleware: MiddlewareGroup::new(),
             _user: PhantomData,
         }
     }
 
-    /// Add a server. A server that can't be built (a duplicate tool name, an invalid name) makes
-    /// the application fail to boot with the reason.
+    /// Add a server. A server that can't be built (a duplicate tool name, an invalid name, a path
+    /// that collides with the package's own routes) makes the application fail to boot with the
+    /// reason.
     #[must_use]
     pub fn server(mut self, server: Server) -> Self {
         match server.build() {
+            Ok(runtime) if RESERVED.iter().any(|reserved| runtime.path.ends_with(&format!("/{reserved}"))) => {
+                self.errors.push(format!(
+                    "MCP server '{}' uses the path {}, which the package's own routes use",
+                    runtime.name, runtime.path
+                ));
+            }
             Ok(runtime) => {
                 if self
                     .servers
@@ -180,6 +202,23 @@ impl<U: McpUser> McpServiceProvider<U> {
         self
     }
 
+    /// Run this middleware on the MCP endpoints, the OAuth endpoints, the metadata and the file
+    /// routes, such as `tenancy::middleware::InitializeTenancy` for tenant servers. Call it again
+    /// to add more.
+    #[must_use]
+    pub fn middleware(mut self, middleware: impl IntoMiddleware) -> Self {
+        self.middleware = self.middleware.with(middleware);
+        self
+    }
+
+    /// Run this middleware on the console and approval routes and the consent page (on top of the
+    /// `web` group), such as tenant initialization or an admin check.
+    #[must_use]
+    pub fn console_middleware(mut self, middleware: impl IntoMiddleware) -> Self {
+        self.console_middleware = self.console_middleware.with(middleware);
+        self
+    }
+
     /// Don't schedule `mcp:prune`.
     #[must_use]
     pub fn without_schedule(mut self) -> Self {
@@ -197,7 +236,8 @@ impl<U: McpUser> McpServiceProvider<U> {
             .map(|server| (server.name.clone(), server.path.clone()))
             .collect();
         let open_prefix = prefix.clone();
-        app.routing().routes(move |route| {
+        let middleware = self.middleware.clone();
+        app.routing().routes(move |route| route.middleware(middleware).group(move |route| {
             for (name, path) in servers {
                 let post_name = name.clone();
                 route
@@ -250,10 +290,11 @@ impl<U: McpUser> McpServiceProvider<U> {
                     crate::files::routes::upload,
                 )
                 .middleware(LimitBody::bytes(upload_limit));
-        });
+        }));
         let web_prefix = prefix;
         let console_routes = self.console_routes;
-        app.routing().web(move |route| {
+        let console_middleware = self.console_middleware.clone();
+        app.routing().web(move |route| route.middleware(console_middleware).group(move |route| {
             let p = web_prefix;
             route.get(
                 &format!("{p}/oauth/authorize"),
@@ -304,7 +345,7 @@ impl<U: McpUser> McpServiceProvider<U> {
                 crate::admin::activity_show::<U>,
             );
             route.get(&format!("{p}/admin/summary"), crate::admin::summary::<U>);
-        });
+        }));
     }
 }
 
@@ -338,6 +379,7 @@ impl<U: McpUser> ServiceProvider for McpServiceProvider<U> {
                     notifier,
                     scanner,
                     fetch,
+                    inflight: crate::service::Inflight::default(),
                 })
             }
         });

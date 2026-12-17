@@ -43,6 +43,53 @@ pub struct Mcp {
     pub(crate) scanner: Option<Arc<dyn Scanner>>,
     pub(crate) redactor: Redactor,
     pub(crate) fetch: FetchPolicy,
+    pub(crate) inflight: Inflight,
+}
+
+/// Requests running in legacy sessions, so `notifications/cancelled` can stop them.
+#[derive(Debug, Default)]
+pub(crate) struct Inflight {
+    calls: std::sync::Mutex<std::collections::HashMap<(i64, String), tokio_util::sync::CancellationToken>>,
+}
+
+/// Removes a request from [`Inflight`] when it finishes.
+pub(crate) struct InflightGuard<'a> {
+    inflight: &'a Inflight,
+    key: (i64, String),
+}
+
+impl Drop for InflightGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut calls) = self.inflight.calls.lock() {
+            calls.remove(&self.key);
+        }
+    }
+}
+
+impl Inflight {
+    /// Track a request of a session until the guard drops.
+    pub(crate) fn track(
+        &self,
+        session: i64,
+        id: &serde_json::Value,
+        token: tokio_util::sync::CancellationToken,
+    ) -> InflightGuard<'_> {
+        let key = (session, id.to_string());
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.insert(key.clone(), token);
+        }
+        InflightGuard { inflight: self, key }
+    }
+
+    /// Cancel a request of a session; whether it was running.
+    pub(crate) fn cancel(&self, session: i64, id: &serde_json::Value) -> bool {
+        let token = self
+            .calls
+            .lock()
+            .ok()
+            .and_then(|calls| calls.get(&(session, id.to_string())).cloned());
+        token.map(|token| token.cancel()).is_some()
+    }
 }
 
 impl std::fmt::Debug for Mcp {

@@ -216,42 +216,47 @@ fn negotiate_legacy(requested: Option<&str>) -> &'static str {
         .unwrap_or(protocol::LEGACY_VERSIONS[0])
 }
 
+/// Echo an allowed browser `Origin` so browser-based clients can read the response.
+fn with_cors(request: &Request, response: Response) -> Response {
+    match header(request, "origin") {
+        Some(origin) => response
+            .with_header("access-control-allow-origin", origin)
+            .with_header("access-control-expose-headers", "www-authenticate, mcp-session-id")
+            .with_header("vary", "origin"),
+        None => response,
+    }
+}
+
 /// `POST {endpoint}`.
 pub(crate) async fn post(name: String, request: Request) -> laravel::Result<Response> {
     let (service, server) = resolve(&name).await?;
     if !origin_allowed(&service, &request) {
-        return Ok(rpc_error(
-            None,
-            &RpcError::invalid_request("Origin not allowed.").status(403),
-        ));
+        return Ok(rpc_error(None, &RpcError::invalid_request("Origin not allowed.").status(403)));
     }
-    if !accepts_json(&request) {
+    let response = handle_post(&service, &server, &request).await?;
+    Ok(with_cors(&request, response))
+}
+
+#[allow(clippy::too_many_lines)]
+async fn handle_post(service: &Arc<Mcp>, server: &Arc<ServerRuntime>, request: &Request) -> laravel::Result<Response> {
+    if !accepts_json(request) {
         return Ok(rpc_error(
             None,
-            &RpcError::invalid_request(
-                "The Accept header must allow application/json and text/event-stream.",
-            )
-            .status(406),
+            &RpcError::invalid_request("The Accept header must allow application/json and text/event-stream.").status(406),
         ));
     }
     let ip = request.ip().to_string();
     let ip_limit = service.config.ip_rate_limit_per_minute;
     if let Some(seconds) = crate::limit::auth_blocked(&ip, ip_limit).await? {
-        return Ok(rpc_error(
-            None,
-            &RpcError::invalid_request("Too many failed authentications.").status(429),
-        )
-        .with_header("retry-after", seconds.to_string()));
+        return Ok(rpc_error(None, &RpcError::invalid_request("Too many failed authentications.").status(429))
+            .with_header("retry-after", seconds.to_string()));
     }
     let resource = format!("{}{}", request.origin(), server.path);
-    let authenticated = match service
-        .authenticate(request.bearer_token(), &resource)
-        .await?
-    {
+    let authenticated = match service.authenticate(request.bearer_token(), &resource).await? {
         Ok(authenticated) => authenticated,
         Err(failure) => {
             crate::limit::failed_auth(&ip, ip_limit).await?;
-            return Ok(unauthorized(&request, &server, failure));
+            return Ok(unauthorized(request, server, failure));
         }
     };
 
@@ -272,64 +277,49 @@ pub(crate) async fn post(name: String, request: Request) -> laravel::Result<Resp
         .unwrap_or_default();
 
     let era = if meta.contains_key(protocol::META_PROTOCOL_VERSION) {
-        match check_modern(&request, &method, &params, &meta) {
-            Ok(version) => Era {
-                modern: true,
-                version,
-                session: None,
-            },
+        match check_modern(request, &method, &params, &meta) {
+            Ok(version) => Era { modern: true, version, session: None },
             Err(error) => return Ok(rpc_error(id.as_ref(), &error)),
         }
-    } else if header(&request, "mcp-protocol-version") == Some(protocol::MODERN_VERSION) {
-        let error = RpcError::invalid_params(
-            "_meta must carry the protocol version and the client's capabilities.",
-        )
-        .status(400);
+    } else if header(request, "mcp-protocol-version").is_some_and(|version| protocol::MODERN_VERSIONS.contains(&version)) {
+        let error = RpcError::invalid_params("_meta must carry the protocol version and the client's capabilities.").status(400);
         return Ok(rpc_error(id.as_ref(), &error));
     } else if method == "initialize" {
-        Era {
-            modern: false,
-            version: String::new(),
-            session: None,
-        }
+        Era { modern: false, version: String::new(), session: None }
     } else {
-        if let Some(version) = header(&request, "mcp-protocol-version")
+        if let Some(version) = header(request, "mcp-protocol-version")
             && !protocol::LEGACY_VERSIONS.contains(&version)
         {
-            let supported: Vec<&str> = protocol::MODERN_VERSIONS
-                .iter()
-                .chain(protocol::LEGACY_VERSIONS)
-                .copied()
-                .collect();
+            let supported: Vec<&str> = protocol::MODERN_VERSIONS.iter().chain(protocol::LEGACY_VERSIONS).copied().collect();
+            return Ok(rpc_error(id.as_ref(), &RpcError::unsupported_version(version, &supported)));
+        }
+        let Some(session_id) = header(request, "mcp-session-id") else {
             return Ok(rpc_error(
                 id.as_ref(),
-                &RpcError::unsupported_version(version, &supported),
+                &RpcError::invalid_request(
+                    "Bad Request: the Mcp-Session-Id header is required. Send initialize first, or use protocol 2026-07-28.",
+                )
+                .status(400),
             ));
-        }
-        let Some(session_id) = header(&request, "mcp-session-id") else {
-            return Ok(rpc_error(id.as_ref(), &RpcError::invalid_request("Bad Request: the Mcp-Session-Id header is required. Send initialize first, or use protocol 2026-07-28.").status(400)));
         };
         match Recorder::find_session(&server.name, session_id).await? {
-            Some(session)
-                if !session.ended && session.token_id == Some(authenticated.principal.token_id) =>
-            {
-                Era {
-                    modern: false,
-                    version: session.protocol_version.clone(),
-                    session: Some(session),
-                }
-            }
-            _ => {
-                return Ok(rpc_error(
-                    id.as_ref(),
-                    &RpcError::invalid_request("Session not found.").status(404),
-                ));
-            }
+            Some(session) if !session.ended && session.token_id == Some(authenticated.principal.token_id) => Era {
+                modern: false,
+                version: session.protocol_version.clone(),
+                session: Some(session),
+            },
+            _ => return Ok(rpc_error(id.as_ref(), &RpcError::invalid_request("Session not found.").status(404))),
         }
     };
 
     let Some(id) = id else {
-        // Notifications (initialized, cancelled, ...) need no answer.
+        // Notifications need no answer. In a legacy session, `notifications/cancelled` stops the
+        // request it names.
+        if method == "notifications/cancelled"
+            && let (Some(session), Some(request_id)) = (&era.session, params.get("requestId"))
+        {
+            service.inflight.cancel(session.id, request_id);
+        }
         return Ok(().with_status(202));
     };
 
@@ -338,22 +328,10 @@ pub(crate) async fn post(name: String, request: Request) -> laravel::Result<Resp
     } else if method == "initialize" {
         let info = params.get("clientInfo");
         ClientInfo {
-            name: info
-                .and_then(|info| info.get("name"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            version: info
-                .and_then(|info| info.get("version"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            protocol_version: negotiate_legacy(
-                params.get("protocolVersion").and_then(Value::as_str),
-            )
-            .to_owned(),
-            capabilities: params
-                .get("capabilities")
-                .cloned()
-                .unwrap_or_else(|| json!({})),
+            name: info.and_then(|info| info.get("name")).and_then(Value::as_str).map(str::to_owned),
+            version: info.and_then(|info| info.get("version")).and_then(Value::as_str).map(str::to_owned),
+            protocol_version: negotiate_legacy(params.get("protocolVersion").and_then(Value::as_str)).to_owned(),
+            capabilities: params.get("capabilities").cloned().unwrap_or_else(|| json!({})),
             modern: false,
         }
     } else {
@@ -367,7 +345,7 @@ pub(crate) async fn post(name: String, request: Request) -> laravel::Result<Resp
         }
     };
 
-    let toolset = crate::approval::routes::query(&request)
+    let toolset = crate::approval::routes::query(request)
         .get("toolset")
         .cloned()
         .filter(|toolset| !toolset.is_empty());
@@ -376,18 +354,17 @@ pub(crate) async fn post(name: String, request: Request) -> laravel::Result<Resp
         version: client.version.clone(),
         protocol_version: client.protocol_version.clone(),
         ip_address: Some(ip.clone()),
-        user_agent: header(&request, "user-agent").map(str::to_owned),
+        user_agent: header(request, "user-agent").map(str::to_owned),
     };
-    let base_url = request.origin();
     let mut call = Call::new(
-        Arc::clone(&service),
-        Arc::clone(&server),
+        Arc::clone(service),
+        Arc::clone(server),
         authenticated.principal,
         authenticated.user,
         client,
         toolset,
         Some(ip.clone()),
-        base_url,
+        request.origin(),
     );
     let tool = protocol::target_name(&method, &params)
         .filter(|_| method == "tools/call")
@@ -411,10 +388,7 @@ pub(crate) async fn post(name: String, request: Request) -> laravel::Result<Resp
             Recorder::touch_session(session.id, tool.as_deref(), Some(&ip)).await;
             Some(session.id)
         }
-        None => {
-            Recorder::touch_connection(&server.name, &call.principal, &details, tool.as_deref())
-                .await
-        }
+        None => Recorder::touch_connection(&server.name, &call.principal, &details, tool.as_deref()).await,
     };
 
     if method == "subscriptions/listen" && era.modern {
@@ -425,21 +399,21 @@ pub(crate) async fn post(name: String, request: Request) -> laravel::Result<Resp
         .get("progressToken")
         .cloned()
         .filter(|token| token.is_string() || token.is_i64() || token.is_u64());
-    if method == "tools/call" && progress_token.is_some() && accepts_sse(&request) {
-        return Ok(stream(
-            call,
-            id,
-            method,
-            params,
-            progress_token.unwrap_or(Value::Null),
-        )
-        .into_response());
+    if let Some(token) = progress_token
+        && method == "tools/call"
+        && accepts_sse(request)
+    {
+        return Ok(stream(call, id, method, params, token).into_response());
     }
 
-    let tenant = call.principal.tenant_id.clone();
-    let _ = tenant;
+    let _tracked = era
+        .session
+        .as_ref()
+        .map(|session| service.inflight.track(session.id, &id, call.cancel.clone()));
     Ok(match dispatch::handle(&call, &method, &params).await {
         Ok(result) => Json(protocol::response(&id, result)).into_response(),
+        // Before 2026-07-28 a JSON-RPC error travels in a 200 response.
+        Err(error) if !era.modern => Json(protocol::error_response(Some(&id), &error)).into_response(),
         Err(error) => rpc_error(Some(&id), &error),
     })
 }
@@ -509,16 +483,24 @@ pub(crate) async fn get(name: String) -> laravel::Result<Response> {
 
 /// `DELETE {endpoint}`: end a legacy session.
 pub(crate) async fn delete(name: String, request: Request) -> laravel::Result<Response> {
+    let response = delete_session(name, &request).await?;
+    Ok(with_cors(&request, response))
+}
+
+async fn delete_session(name: String, request: &Request) -> laravel::Result<Response> {
     let (service, server) = resolve(&name).await?;
+    if !origin_allowed(&service, request) {
+        return Ok(rpc_error(None, &RpcError::invalid_request("Origin not allowed.").status(403)));
+    }
     let resource = format!("{}{}", request.origin(), server.path);
     let authenticated = match service
         .authenticate(request.bearer_token(), &resource)
         .await?
     {
         Ok(authenticated) => authenticated,
-        Err(failure) => return Ok(unauthorized(&request, &server, failure)),
+        Err(failure) => return Ok(unauthorized(request, &server, failure)),
     };
-    let Some(session_id) = header(&request, "mcp-session-id") else {
+    let Some(session_id) = header(request, "mcp-session-id") else {
         return Ok(rpc_error(
             None,
             &RpcError::invalid_request("The Mcp-Session-Id header is required.").status(400),

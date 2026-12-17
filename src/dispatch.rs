@@ -641,8 +641,7 @@ pub(crate) async fn open_state(
         return Err(invalid());
     }
     let nonce = crate::crypto::sha256_hex(text("n").as_bytes());
-    let spent = laravel::db::query!(
-        "INSERT INTO mcp_used_states (nonce, expires_at) VALUES ({nonce}, {expires})"
+    let spent = laravel::db::query!(crate::db::CENTRAL, "INSERT INTO mcp_used_states (nonce, expires_at) VALUES ({nonce}, {expires})"
     )
     .insert()
     .await;

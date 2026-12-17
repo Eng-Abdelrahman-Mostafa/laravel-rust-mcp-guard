@@ -283,11 +283,11 @@ pub async fn connections<U: McpUser>(
     let user_id = user.mcp_id();
     let user_type = U::MORPH;
     let rows = if everyone {
-        db::query!("SELECT * FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since} ORDER BY last_seen_at DESC LIMIT 200")
+        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since} ORDER BY last_seen_at DESC LIMIT 200")
             .select()
             .await?
     } else {
-        db::query!("SELECT * FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since} AND user_id = {user_id} AND user_type = {user_type} ORDER BY last_seen_at DESC LIMIT 200")
+        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since} AND user_id = {user_id} AND user_type = {user_type} ORDER BY last_seen_at DESC LIMIT 200")
             .select()
             .await?
     };
@@ -376,8 +376,7 @@ pub async fn activity<U: McpUser>(
         .get("search")
         .map(|search| format!("%{}%", escape_like(&search.to_lowercase())))
         .unwrap_or_default();
-    let rows = db::query!(
-        "SELECT * FROM mcp_tool_calls WHERE tenant_id = {tenant}
+    let rows = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tool_calls WHERE tenant_id = {tenant}
            AND ({user_filter} = '' OR user_id = {user_filter})
            AND ({tool} = '' OR tool = {tool})
            AND ({status} = '' OR status = {status})
@@ -387,8 +386,7 @@ pub async fn activity<U: McpUser>(
     )
     .select()
     .await?;
-    let total: i64 = db::query!(
-        "SELECT COUNT(*) AS total FROM mcp_tool_calls WHERE tenant_id = {tenant}
+    let total: i64 = db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_tool_calls WHERE tenant_id = {tenant}
            AND ({user_filter} = '' OR user_id = {user_filter})
            AND ({tool} = '' OR tool = {tool})
            AND ({status} = '' OR status = {status})
@@ -416,7 +414,7 @@ pub async fn activity_show<U: McpUser>(
     let service = service().await?;
     let everyone = manages(&service, &user).await?;
     let tenant = crate::tenant::current();
-    let row = db::query!("SELECT * FROM mcp_tool_calls WHERE id = {id} AND tenant_id = {tenant}")
+    let row = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tool_calls WHERE id = {id} AND tenant_id = {tenant}")
         .select_one()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
@@ -445,8 +443,7 @@ pub async fn summary<U: McpUser>(
     } else {
         user.mcp_id()
     };
-    let rows = db::query!(
-        "SELECT tool, status, user_id, user_name, created_at FROM mcp_tool_calls
+    let rows = db::query!(crate::db::CENTRAL, "SELECT tool, status, user_id, user_name, created_at FROM mcp_tool_calls
          WHERE tenant_id = {tenant} AND created_at >= {since} AND ({user_filter} = '' OR user_id = {user_filter})"
     )
     .select()
@@ -473,8 +470,7 @@ pub async fn summary<U: McpUser>(
     let mut top_users: Vec<((String, String), i64)> = users.into_iter().collect();
     top_users.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     let active_after = now() - service.config.active_window_minutes * 60;
-    let active: i64 = db::query!(
-        "SELECT COUNT(*) AS total FROM mcp_connections WHERE tenant_id = {tenant} AND ended_at IS NULL AND last_seen_at >= {active_after} AND ({user_filter} = '' OR user_id = {user_filter})"
+    let active: i64 = db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_connections WHERE tenant_id = {tenant} AND ended_at IS NULL AND last_seen_at >= {active_after} AND ({user_filter} = '' OR user_id = {user_filter})"
     )
     .scalar::<i64>()
     .await?

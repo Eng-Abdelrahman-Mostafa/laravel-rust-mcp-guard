@@ -99,8 +99,7 @@ impl Recorder {
             &entry.ip_address,
             &entry.approval_id,
         );
-        db::query!(
-            "INSERT INTO mcp_tool_calls (tenant_id, server, kind, tool, status, arguments, result, error_message, error_reference, duration_ms, token_id, token_name, user_id, user_type, user_name, user_email, client_name, client_version, connection_id, ip_address, approval_id, created_at)
+        db::query!(crate::db::CENTRAL, "INSERT INTO mcp_tool_calls (tenant_id, server, kind, tool, status, arguments, result, error_message, error_reference, duration_ms, token_id, token_name, user_id, user_type, user_name, user_email, client_name, client_version, connection_id, ip_address, approval_id, created_at)
              VALUES ({tenant}, {server}, {kind}, {name}, {status}, {arguments}, {result}, {error_message}, {error_reference}, {duration}, {token_id}, {token_name}, {user_id}, {user_type}, {user_name}, {user_email}, {client_name}, {client_version}, {connection_id}, {ip}, {approval_id}, {created})"
         )
         .insert()
@@ -143,8 +142,7 @@ impl Recorder {
         );
         let at = now();
         let calls = i64::from(tool.is_some());
-        let updated = db::query!(
-            "UPDATE mcp_connections SET last_seen_at = {at}, calls_count = calls_count + {calls}, last_tool = COALESCE({tool}, last_tool), ip_address = {client.ip_address}, protocol_version = {client.protocol_version}
+        let updated = db::query!(crate::db::CENTRAL, "UPDATE mcp_connections SET last_seen_at = {at}, calls_count = calls_count + {calls}, last_tool = COALESCE({tool}, last_tool), ip_address = {client.ip_address}, protocol_version = {client.protocol_version}
              WHERE connection_key = {key}"
         )
         .update()
@@ -157,22 +155,20 @@ impl Recorder {
                 &principal.user_type,
                 &principal.name,
             );
-            let inserted = db::query!(
-                "INSERT INTO mcp_connections (tenant_id, connection_key, server, protocol_version, client_name, client_version, token_id, token_name, user_id, user_type, user_name, ip_address, user_agent, calls_count, last_tool, last_seen_at, created_at)
+            let inserted = db::query!(crate::db::CENTRAL, "INSERT INTO mcp_connections (tenant_id, connection_key, server, protocol_version, client_name, client_version, token_id, token_name, user_id, user_type, user_name, ip_address, user_agent, calls_count, last_tool, last_seen_at, created_at)
                  VALUES ({tenant}, {key}, {server}, {client.protocol_version}, {client.name}, {client.version}, {token_id}, {token_name}, {user_id}, {user_type}, {user_name}, {client.ip_address}, {client.user_agent}, {calls}, {tool}, {at}, {at})"
             )
             .insert()
             .await;
             if inserted.is_err() {
                 // Another request created it first.
-                db::query!(
-                    "UPDATE mcp_connections SET last_seen_at = {at}, calls_count = calls_count + {calls} WHERE connection_key = {key}"
+                db::query!(crate::db::CENTRAL, "UPDATE mcp_connections SET last_seen_at = {at}, calls_count = calls_count + {calls} WHERE connection_key = {key}"
                 )
                 .update()
                 .await?;
             }
         }
-        let row = db::query!("SELECT id FROM mcp_connections WHERE connection_key = {key}")
+        let row = db::query!(crate::db::CENTRAL, "SELECT id FROM mcp_connections WHERE connection_key = {key}")
             .select_one()
             .await?
             .ok_or_else(|| laravel::Error::msg("connection row missing"))?;
@@ -200,8 +196,7 @@ impl Recorder {
             &principal.user_type,
             &principal.name,
         );
-        db::query!(
-            "INSERT INTO mcp_connections (tenant_id, connection_key, session_id, server, protocol_version, client_name, client_version, token_id, token_name, user_id, user_type, user_name, ip_address, user_agent, calls_count, last_seen_at, created_at)
+        db::query!(crate::db::CENTRAL, "INSERT INTO mcp_connections (tenant_id, connection_key, session_id, server, protocol_version, client_name, client_version, token_id, token_name, user_id, user_type, user_name, ip_address, user_agent, calls_count, last_seen_at, created_at)
              VALUES ({tenant}, {key}, {session}, {server}, {client.protocol_version}, {client.name}, {client.version}, {token_id}, {token_name}, {user_id}, {user_type}, {user_name}, {client.ip_address}, {client.user_agent}, 0, {at}, {at})"
         )
         .insert()
@@ -216,8 +211,7 @@ impl Recorder {
     /// Fails when the database fails.
     pub async fn find_session(server: &str, session: &str) -> laravel::Result<Option<Session>> {
         let tenant = crate::tenant::current();
-        let Some(row) = db::query!(
-            "SELECT id, token_id, protocol_version, client_name, client_version, ended_at FROM mcp_connections WHERE session_id = {session} AND tenant_id = {tenant} AND server = {server}"
+        let Some(row) = db::query!(crate::db::CENTRAL, "SELECT id, token_id, protocol_version, client_name, client_version, ended_at FROM mcp_connections WHERE session_id = {session} AND tenant_id = {tenant} AND server = {server}"
         )
         .select_one()
         .await?
@@ -238,8 +232,7 @@ impl Recorder {
     pub async fn touch_session(id: i64, tool: Option<&str>, ip: Option<&str>) {
         let at = now();
         let calls = i64::from(tool.is_some());
-        if let Err(error) = db::query!(
-            "UPDATE mcp_connections SET last_seen_at = {at}, calls_count = calls_count + {calls}, last_tool = COALESCE({tool}, last_tool), ip_address = COALESCE({ip}, ip_address) WHERE id = {id}"
+        if let Err(error) = db::query!(crate::db::CENTRAL, "UPDATE mcp_connections SET last_seen_at = {at}, calls_count = calls_count + {calls}, last_tool = COALESCE({tool}, last_tool), ip_address = COALESCE({ip}, ip_address) WHERE id = {id}"
         )
         .update()
         .await
@@ -255,7 +248,7 @@ impl Recorder {
     /// Fails when the database fails.
     pub async fn end_session(id: i64) -> laravel::Result<()> {
         let at = now();
-        db::query!("UPDATE mcp_connections SET ended_at = {at} WHERE id = {id}")
+        db::query!(crate::db::CENTRAL, "UPDATE mcp_connections SET ended_at = {at} WHERE id = {id}")
             .update()
             .await?;
         Ok(())

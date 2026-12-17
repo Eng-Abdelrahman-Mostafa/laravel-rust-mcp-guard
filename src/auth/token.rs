@@ -233,8 +233,7 @@ impl TokenStore {
             &new.resource,
             new.expires_at,
         );
-        db::query!(
-            "INSERT INTO mcp_tokens (tenant_id, user_id, user_type, name, prefix, token_hash, scope, source, client_id, resource, refresh_hash, refresh_expires_at, expires_at, created_at)
+        db::query!(crate::db::CENTRAL, "INSERT INTO mcp_tokens (tenant_id, user_id, user_type, name, prefix, token_hash, scope, source, client_id, resource, refresh_hash, refresh_expires_at, expires_at, created_at)
              VALUES ({tenant}, {user_id}, {user_type}, {name}, {prefix}, {hash}, {scope}, {source}, {client_id}, {resource}, {refresh_hash}, {refresh_expires}, {expires_at}, {created})"
         )
         .insert()
@@ -250,7 +249,7 @@ impl TokenStore {
     }
 
     async fn find_by_hash(hash: &str) -> laravel::Result<Option<TokenRecord>> {
-        db::query!("SELECT * FROM mcp_tokens WHERE token_hash = {hash}")
+        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE token_hash = {hash}")
             .select_one()
             .await?
             .map(|row| TokenRecord::from_row(&row))
@@ -276,7 +275,7 @@ impl TokenStore {
     /// Fails when the database fails.
     pub async fn find(id: i64) -> laravel::Result<Option<TokenRecord>> {
         let tenant = crate::tenant::current();
-        db::query!("SELECT * FROM mcp_tokens WHERE id = {id} AND tenant_id = {tenant}")
+        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE id = {id} AND tenant_id = {tenant}")
             .select_one()
             .await?
             .map(|row| TokenRecord::from_row(&row))
@@ -292,12 +291,12 @@ impl TokenStore {
         let tenant = crate::tenant::current();
         let rows = match user_id {
             Some(user_id) => {
-                db::query!("SELECT * FROM mcp_tokens WHERE tenant_id = {tenant} AND user_id = {user_id} ORDER BY id DESC")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE tenant_id = {tenant} AND user_id = {user_id} ORDER BY id DESC")
                     .select()
                     .await?
             }
             None => {
-                db::query!("SELECT * FROM mcp_tokens WHERE tenant_id = {tenant} ORDER BY id DESC")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE tenant_id = {tenant} ORDER BY id DESC")
                     .select()
                     .await?
             }
@@ -313,8 +312,7 @@ impl TokenStore {
     pub async fn revoke(id: i64) -> laravel::Result<bool> {
         let tenant = crate::tenant::current();
         let at = now();
-        let changed = db::query!(
-            "UPDATE mcp_tokens SET revoked_at = {at} WHERE id = {id} AND tenant_id = {tenant} AND revoked_at IS NULL"
+        let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_tokens SET revoked_at = {at} WHERE id = {id} AND tenant_id = {tenant} AND revoked_at IS NULL"
         )
         .update()
         .await?;
@@ -328,7 +326,7 @@ impl TokenStore {
     /// Fails when the database fails.
     pub async fn touch(id: i64) -> laravel::Result<()> {
         let at = now();
-        db::query!("UPDATE mcp_tokens SET last_used_at = {at} WHERE id = {id}")
+        db::query!(crate::db::CENTRAL, "UPDATE mcp_tokens SET last_used_at = {at} WHERE id = {id}")
             .update()
             .await?;
         Ok(())
@@ -344,20 +342,18 @@ impl TokenStore {
         let hash = crypto::sha256_hex(plain.as_bytes());
         let tenant = crate::tenant::current();
         let at = now();
-        if let Some(row) = db::query!(
-            "SELECT id FROM mcp_tokens WHERE previous_refresh_hash = {hash} AND tenant_id = {tenant}"
+        if let Some(row) = db::query!(crate::db::CENTRAL, "SELECT id FROM mcp_tokens WHERE previous_refresh_hash = {hash} AND tenant_id = {tenant}"
         )
         .select_one()
         .await?
         {
             let id: i64 = row.try_get("id")?;
-            db::query!("UPDATE mcp_tokens SET revoked_at = {at} WHERE id = {id} AND revoked_at IS NULL")
+            db::query!(crate::db::CENTRAL, "UPDATE mcp_tokens SET revoked_at = {at} WHERE id = {id} AND revoked_at IS NULL")
                 .update()
                 .await?;
             return Ok(Refreshed::ReuseDetected);
         }
-        let Some(row) = db::query!(
-            "SELECT * FROM mcp_tokens WHERE refresh_hash = {hash} AND tenant_id = {tenant}"
+        let Some(row) = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE refresh_hash = {hash} AND tenant_id = {tenant}"
         )
         .select_one()
         .await?
@@ -383,8 +379,7 @@ impl TokenStore {
         let prefix: String = access.chars().take(12).collect();
         let id = record.id;
         // Only the request that still sees the presented hash wins the rotation.
-        let changed = db::query!(
-            "UPDATE mcp_tokens SET token_hash = {access_hash}, prefix = {prefix}, refresh_hash = {refresh_hash}, previous_refresh_hash = {hash}, expires_at = {expires}
+        let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_tokens SET token_hash = {access_hash}, prefix = {prefix}, refresh_hash = {refresh_hash}, previous_refresh_hash = {hash}, expires_at = {expires}
              WHERE id = {id} AND refresh_hash = {hash} AND revoked_at IS NULL"
         )
         .update()
@@ -411,8 +406,7 @@ impl TokenStore {
     pub async fn revoke_plain(plain: &str) -> laravel::Result<()> {
         let hash = crypto::sha256_hex(plain.as_bytes());
         let at = now();
-        db::query!(
-            "UPDATE mcp_tokens SET revoked_at = {at} WHERE (token_hash = {hash} OR refresh_hash = {hash}) AND revoked_at IS NULL"
+        db::query!(crate::db::CENTRAL, "UPDATE mcp_tokens SET revoked_at = {at} WHERE (token_hash = {hash} OR refresh_hash = {hash}) AND revoked_at IS NULL"
         )
         .update()
         .await?;

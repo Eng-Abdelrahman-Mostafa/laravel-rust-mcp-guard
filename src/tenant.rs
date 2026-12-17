@@ -21,7 +21,12 @@ pub fn current() -> String {
 /// The storage prefix for the current tenant: `tenants/{id}/` or `""` centrally.
 #[must_use]
 pub fn storage_prefix() -> String {
-    let tenant = current();
+    storage_prefix_of(&current())
+}
+
+/// The storage prefix of the tenant `tenant` (`""` for central).
+#[must_use]
+pub fn storage_prefix_of(tenant: &str) -> String {
     if tenant.is_empty() {
         String::new()
     } else {

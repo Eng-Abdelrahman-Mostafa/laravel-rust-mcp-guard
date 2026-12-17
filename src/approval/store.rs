@@ -285,8 +285,7 @@ impl ApprovalStore {
             &new.summary,
             new.client_mode,
         );
-        db::query!(
-            "INSERT INTO mcp_approvals (id, tenant_id, server, tool, user_id, user_type, token_id, arguments_encrypted, arguments_hash, arguments_redacted, summary, categories, status, client_mode, signature, expires_at, created_at, updated_at)
+        db::query!(crate::db::CENTRAL, "INSERT INTO mcp_approvals (id, tenant_id, server, tool, user_id, user_type, token_id, arguments_encrypted, arguments_hash, arguments_redacted, summary, categories, status, client_mode, signature, expires_at, created_at, updated_at)
              VALUES ({id}, {tenant}, {server}, {tool}, {user_id}, {user_type}, {token_id}, {encrypted}, {hash}, {redacted}, {summary}, {categories}, 'pending', {mode}, {signature}, {expires}, {created}, {created})"
         )
         .insert()
@@ -303,7 +302,7 @@ impl ApprovalStore {
     /// Fails when the database fails.
     pub async fn find(id: &str) -> laravel::Result<Option<Approval>> {
         let tenant = crate::tenant::current();
-        db::query!("SELECT * FROM mcp_approvals WHERE id = {id} AND tenant_id = {tenant}")
+        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE id = {id} AND tenant_id = {tenant}")
             .select_one()
             .await?
             .map(|row| Approval::from_row(&row))
@@ -324,32 +323,32 @@ impl ApprovalStore {
         let at = now();
         let rows = match (user, status) {
             (Some((id, kind)), Some("pending")) => {
-                db::query!("SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND user_id = {id} AND user_type = {kind} AND status = 'pending' AND expires_at > {at} ORDER BY created_at DESC LIMIT {limit}")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND user_id = {id} AND user_type = {kind} AND status = 'pending' AND expires_at > {at} ORDER BY created_at DESC LIMIT {limit}")
                     .select()
                     .await?
             }
             (Some((id, kind)), Some(status)) => {
-                db::query!("SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND user_id = {id} AND user_type = {kind} AND status = {status} ORDER BY created_at DESC LIMIT {limit}")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND user_id = {id} AND user_type = {kind} AND status = {status} ORDER BY created_at DESC LIMIT {limit}")
                     .select()
                     .await?
             }
             (Some((id, kind)), None) => {
-                db::query!("SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND user_id = {id} AND user_type = {kind} ORDER BY created_at DESC LIMIT {limit}")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND user_id = {id} AND user_type = {kind} ORDER BY created_at DESC LIMIT {limit}")
                     .select()
                     .await?
             }
             (None, Some("pending")) => {
-                db::query!("SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND status = 'pending' AND expires_at > {at} ORDER BY created_at DESC LIMIT {limit}")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND status = 'pending' AND expires_at > {at} ORDER BY created_at DESC LIMIT {limit}")
                     .select()
                     .await?
             }
             (None, Some(status)) => {
-                db::query!("SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND status = {status} ORDER BY created_at DESC LIMIT {limit}")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} AND status = {status} ORDER BY created_at DESC LIMIT {limit}")
                     .select()
                     .await?
             }
             (None, None) => {
-                db::query!("SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} ORDER BY created_at DESC LIMIT {limit}")
+                db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE tenant_id = {tenant} ORDER BY created_at DESC LIMIT {limit}")
                     .select()
                     .await?
             }
@@ -367,8 +366,7 @@ impl ApprovalStore {
     ) -> laravel::Result<bool> {
         let at = now();
         let status = if approve { "approved" } else { "rejected" };
-        let changed = db::query!(
-            "UPDATE mcp_approvals SET status = {status}, decided_by = {decided_by}, decided_at = {at}, reason = {reason}, updated_at = {at}
+        let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_approvals SET status = {status}, decided_by = {decided_by}, decided_at = {at}, reason = {reason}, updated_at = {at}
              WHERE id = {id} AND status = 'pending' AND expires_at > {at}"
         )
         .update()
@@ -379,8 +377,7 @@ impl ApprovalStore {
     /// Claim an approved approval for execution. Only one caller ever gets `true`.
     pub(crate) async fn claim(id: &str) -> laravel::Result<bool> {
         let at = now();
-        let changed = db::query!(
-            "UPDATE mcp_approvals SET status = 'executing', claimed_at = {at}, updated_at = {at} WHERE id = {id} AND status = 'approved'"
+        let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_approvals SET status = 'executing', claimed_at = {at}, updated_at = {at} WHERE id = {id} AND status = 'approved'"
         )
         .update()
         .await?;
@@ -399,8 +396,7 @@ impl ApprovalStore {
         let encrypted = laravel::crypt::encrypt(result)?;
         let redacted = redacted.to_string();
         let status = status.as_str();
-        db::query!(
-            "UPDATE mcp_approvals SET status = {status}, result_encrypted = {encrypted}, result_redacted = {redacted}, result_is_error = {is_error}, executed_at = {at}, updated_at = {at} WHERE id = {id}"
+        db::query!(crate::db::CENTRAL, "UPDATE mcp_approvals SET status = {status}, result_encrypted = {encrypted}, result_redacted = {redacted}, result_is_error = {is_error}, executed_at = {at}, updated_at = {at} WHERE id = {id}"
         )
         .update()
         .await?;
@@ -410,8 +406,7 @@ impl ApprovalStore {
     /// Cancel a pending approval. Returns whether it was pending.
     pub(crate) async fn cancel(id: &str) -> laravel::Result<bool> {
         let at = now();
-        let changed = db::query!(
-            "UPDATE mcp_approvals SET status = 'cancelled', updated_at = {at} WHERE id = {id} AND status = 'pending'"
+        let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_approvals SET status = 'cancelled', updated_at = {at} WHERE id = {id} AND status = 'pending'"
         )
         .update()
         .await?;
@@ -425,8 +420,7 @@ impl ApprovalStore {
     /// Fails when the database fails.
     pub async fn expire_stale() -> laravel::Result<u64> {
         let at = now();
-        let changed = db::query!(
-            "UPDATE mcp_approvals SET status = 'expired', updated_at = {at} WHERE status = 'pending' AND expires_at <= {at}"
+        let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_approvals SET status = 'expired', updated_at = {at} WHERE status = 'pending' AND expires_at <= {at}"
         )
         .update()
         .await?;
@@ -484,8 +478,7 @@ impl NotificationStore {
         let tenant = crate::tenant::current();
         let at = now();
         let data = data.to_string();
-        db::query!(
-            "INSERT INTO mcp_notifications (id, tenant_id, notifiable_type, notifiable_id, type, data, created_at)
+        db::query!(crate::db::CENTRAL, "INSERT INTO mcp_notifications (id, tenant_id, notifiable_type, notifiable_id, type, data, created_at)
              VALUES ({id}, {tenant}, {user_type}, {user_id}, {kind}, {data}, {at})"
         )
         .insert()
@@ -506,11 +499,11 @@ impl NotificationStore {
     ) -> laravel::Result<Vec<StoredNotification>> {
         let tenant = crate::tenant::current();
         let rows = if unread_only {
-            db::query!("SELECT * FROM mcp_notifications WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} AND read_at IS NULL ORDER BY created_at DESC LIMIT {limit}")
+            db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_notifications WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} AND read_at IS NULL ORDER BY created_at DESC LIMIT {limit}")
                 .select()
                 .await?
         } else {
-            db::query!("SELECT * FROM mcp_notifications WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} ORDER BY created_at DESC LIMIT {limit}")
+            db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_notifications WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} ORDER BY created_at DESC LIMIT {limit}")
                 .select()
                 .await?
         };
@@ -537,11 +530,11 @@ impl NotificationStore {
         let tenant = crate::tenant::current();
         let at = now();
         if ids.is_empty() {
-            return db::query!("UPDATE mcp_notifications SET read_at = {at} WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} AND read_at IS NULL")
+            return db::query!(crate::db::CENTRAL, "UPDATE mcp_notifications SET read_at = {at} WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} AND read_at IS NULL")
                 .update()
                 .await;
         }
-        db::query!("UPDATE mcp_notifications SET read_at = {at} WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} AND read_at IS NULL AND id IN ({...ids})")
+        db::query!(crate::db::CENTRAL, "UPDATE mcp_notifications SET read_at = {at} WHERE tenant_id = {tenant} AND notifiable_type = {user_type} AND notifiable_id = {user_id} AND read_at IS NULL AND id IN ({...ids})")
             .update()
             .await
     }

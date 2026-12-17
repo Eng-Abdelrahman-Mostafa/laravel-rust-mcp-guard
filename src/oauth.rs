@@ -243,8 +243,7 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     let tenant = crate::tenant::current();
     let uris = serde_json::to_string(&redirect_uris)?;
     let at = now();
-    db::query!(
-        "INSERT INTO mcp_oauth_clients (tenant_id, client_id, client_name, redirect_uris, kind, created_at) VALUES ({tenant}, {client_id}, {name}, {uris}, 'dcr', {at})"
+    db::query!(crate::db::CENTRAL, "INSERT INTO mcp_oauth_clients (tenant_id, client_id, client_name, redirect_uris, kind, created_at) VALUES ({tenant}, {client_id}, {name}, {uris}, 'dcr', {at})"
     )
     .insert()
     .await?;
@@ -265,8 +264,7 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
 
 async fn stored_client(client_id: &str) -> laravel::Result<Option<(Client, String, Option<i64>)>> {
     let tenant = crate::tenant::current();
-    let Some(row) = db::query!(
-        "SELECT * FROM mcp_oauth_clients WHERE client_id = {client_id} AND tenant_id = {tenant}"
+    let Some(row) = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_oauth_clients WHERE client_id = {client_id} AND tenant_id = {tenant}"
     )
     .select_one()
     .await?
@@ -330,11 +328,11 @@ pub async fn find_client(service: &Mcp, client_id: &str) -> laravel::Result<Opti
     let uris = serde_json::to_string(&redirect_uris)?;
     let at = now();
     if stored.is_some() {
-        db::query!("UPDATE mcp_oauth_clients SET client_name = {name}, redirect_uris = {uris}, fetched_at = {at} WHERE client_id = {client_id} AND tenant_id = {tenant}")
+        db::query!(crate::db::CENTRAL, "UPDATE mcp_oauth_clients SET client_name = {name}, redirect_uris = {uris}, fetched_at = {at} WHERE client_id = {client_id} AND tenant_id = {tenant}")
             .update()
             .await?;
     } else {
-        db::query!("INSERT INTO mcp_oauth_clients (tenant_id, client_id, client_name, redirect_uris, kind, fetched_at, created_at) VALUES ({tenant}, {client_id}, {name}, {uris}, 'cimd', {at}, {at})")
+        db::query!(crate::db::CENTRAL, "INSERT INTO mcp_oauth_clients (tenant_id, client_id, client_name, redirect_uris, kind, fetched_at, created_at) VALUES ({tenant}, {client_id}, {name}, {uris}, 'cimd', {at}, {at})")
             .insert()
             .await?;
     }
@@ -640,8 +638,7 @@ pub async fn decide<U: McpUser>(auth: Auth<U>, request: Request) -> laravel::Res
         &authorize.challenge,
         &authorize.resource,
     );
-    db::query!(
-        "INSERT INTO mcp_oauth_codes (tenant_id, code_hash, client_id, redirect_uri, code_challenge, resource, scope, user_id, user_type, token_days, expires_at, created_at)
+    db::query!(crate::db::CENTRAL, "INSERT INTO mcp_oauth_codes (tenant_id, code_hash, client_id, redirect_uri, code_challenge, resource, scope, user_id, user_type, token_days, expires_at, created_at)
          VALUES ({tenant}, {code_hash}, {client_id}, {redirect_uri}, {challenge}, {resource}, {scope_json}, {user_id}, {user_type}, {days}, {expires}, {at})"
     )
     .insert()
@@ -705,7 +702,7 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
             };
             let code_hash = crate::crypto::sha256_hex(code.as_bytes());
             let tenant = crate::tenant::current();
-            let Some(row) = db::query!("SELECT * FROM mcp_oauth_codes WHERE code_hash = {code_hash} AND tenant_id = {tenant}")
+            let Some(row) = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_oauth_codes WHERE code_hash = {code_hash} AND tenant_id = {tenant}")
                 .select_one()
                 .await?
             else {
@@ -713,8 +710,7 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
             };
             let id: i64 = row.try_get("id")?;
             let at = now();
-            let spent = db::query!(
-                "UPDATE mcp_oauth_codes SET used_at = {at} WHERE id = {id} AND used_at IS NULL"
+            let spent = db::query!(crate::db::CENTRAL, "UPDATE mcp_oauth_codes SET used_at = {at} WHERE id = {id} AND used_at IS NULL"
             )
             .update()
             .await?;
@@ -768,10 +764,10 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
             new.refresh_expires_at = Some(Some(at + days * 86_400));
             let issued = TokenStore::issue(new).await?;
             let token_id = issued.record.id;
-            db::query!("UPDATE mcp_oauth_codes SET token_id = {token_id} WHERE id = {id}")
+            db::query!(crate::db::CENTRAL, "UPDATE mcp_oauth_codes SET token_id = {token_id} WHERE id = {id}")
                 .update()
                 .await?;
-            db::query!("UPDATE mcp_oauth_clients SET last_used_at = {at} WHERE client_id = {client_id} AND tenant_id = {tenant}")
+            db::query!(crate::db::CENTRAL, "UPDATE mcp_oauth_clients SET last_used_at = {at} WHERE client_id = {client_id} AND tenant_id = {tenant}")
                 .update()
                 .await?;
             Ok(token_response(&issued))

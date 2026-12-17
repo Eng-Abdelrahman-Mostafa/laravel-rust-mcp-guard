@@ -519,8 +519,7 @@ impl Files {
         let tenant = crate::tenant::current();
         let user = self.context.user_id().to_owned();
         let at = now();
-        let row = laravel::db::query!(
-            "SELECT * FROM mcp_uploads WHERE id = {id} AND tenant_id = {tenant} AND user_id = {user}"
+        let row = laravel::db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_uploads WHERE id = {id} AND tenant_id = {tenant} AND user_id = {user}"
         )
         .select_one()
         .await
@@ -543,8 +542,7 @@ impl Files {
             .try_get("filename")
             .map_err(|error| ToolError::internal(error.to_string()))?;
         let mime: Option<String> = crate::db::opt(&row, "mime_type");
-        let claimed = laravel::db::query!(
-            "UPDATE mcp_uploads SET status = 'used' WHERE id = {id} AND status = 'uploaded'"
+        let claimed = laravel::db::query!(crate::db::CENTRAL, "UPDATE mcp_uploads SET status = 'used' WHERE id = {id} AND status = 'uploaded'"
         )
         .update()
         .await
@@ -713,8 +711,7 @@ impl Files {
         let expires = created + config.upload_ttl_seconds.max(1);
         let mime_types = serde_json::to_string(&rules.mime_types).unwrap_or_else(|_| "[]".into());
         let max_bytes = i64::try_from(max).unwrap_or(i64::MAX);
-        laravel::db::query!(
-            "INSERT INTO mcp_uploads (id, tenant_id, user_id, token_id, path, filename, max_bytes, mime_types, status, expires_at, created_at)
+        laravel::db::query!(crate::db::CENTRAL, "INSERT INTO mcp_uploads (id, tenant_id, user_id, token_id, path, filename, max_bytes, mime_types, status, expires_at, created_at)
              VALUES ({id}, {tenant}, {user}, {token_id}, {path}, {filename}, {max_bytes}, {mime_types}, 'pending', {expires}, {created})"
         )
         .insert()

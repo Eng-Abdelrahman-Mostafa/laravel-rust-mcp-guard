@@ -52,6 +52,7 @@ pub mod error;
 pub mod files;
 pub mod limit;
 pub mod meta_tools;
+pub mod notify;
 pub mod oauth;
 pub mod prompt;
 pub mod protocol;
