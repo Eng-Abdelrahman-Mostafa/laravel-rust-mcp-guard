@@ -1,0 +1,186 @@
+# laravel-rust-mcp: design
+
+This document explains how the crate meets `docs/REQUIREMENTS.md`. Requirement ids are in
+brackets.
+
+## 1. Shape of the crate
+
+```
+laravel-rust-mcp/            crate `laravel-rust-mcp`, lib `mcp`
+  macros/                    crate `laravel-rust-mcp-macros`: #[mcp::tool]
+  database/migrations/       the package's tables
+  src/
+    lib.rs                   re-exports and the prelude
+    config.rs                McpConfig section (env)                         [K3]
+    provider.rs              McpServiceProvider<U>                           [A8]
+    service.rs               Mcp: the container singleton every route uses
+    server.rs                Server: one MCP endpoint and its catalogue      [A5 A7 P22 D2]
+    tool.rs resource.rs prompt.rs
+                             builders, handler traits, Json<T> output        [A1-A4 P11-P15]
+    catalogue.rs             sorted tools, groups, toolsets, search, cursors [P9 A5 A6 A7]
+    context.rs               ToolContext: user, progress, cancel, elicit     [A9 P16 P17 P20]
+    protocol/                JSON-RPC and MCP types, versions, headers       [P1-P8]
+    dispatch.rs              one request in, one result out                  [P4-P21 T3 L1 L5]
+    endpoint.rs              the axum handlers: POST, GET, DELETE, SSE       [P1-P3 P16-P18]
+    meta_tools.rs            list_available_tools, call_tool, get_tool_result,
+                             get_approval_status, request_upload             [A6 D5 F3]
+    auth/                    McpUser, tokens, scopes, bearer resolution,
+                             PermissionGate (+ spatie impl)                  [T1-T9]
+    oauth/                   metadata, registration, CIMD, authorize,
+                             token, revoke                                   [O1-O12]
+    approval/                policy, store, notify, executor, routes         [D1-D10]
+    seal.rs                  sealed MRTR request state                        [P19]
+    tasks.rs                 tasks extension mapping                          [P21 D5]
+    files/                   FileInput, FileOutput, sniffing, SSRF fetcher,
+                             scanner hook, signed downloads, paths            [F1-F8]
+    audit/                   redactor, recorder, connections                  [L1-L3 L6]
+    limit.rs                 per-token per-call rate limits                   [L5]
+    admin.rs                 admin JSON API                                   [M1-M5]
+    commands.rs              mcp:prune                                        [L7]
+    tenant.rs                tenant id and scoping (feature `tenancy`)        [L8 F8]
+    db.rs crypto.rs          SQL helpers, epoch time, HMAC, hashing
+```
+
+## 2. Requests through the endpoint
+
+`endpoint::post` is mounted at the server's path in the `api` group (no session, no CSRF).
+
+1. **Origin** [P2]: compare to the request's own origin and `allowed_origins`; 403 otherwise.
+2. **Accept** [P3]: both media types or 406.
+3. **Parse**: one JSON object; an array is `-32600`.
+4. **Era** [P4 P8]: a `MCP-Protocol-Version` header naming a modern revision selects the stateless
+   rules; `initialize` selects the legacy handshake; anything else needs a legacy session.
+5. **Bearer** [T5 T7 T8 O8]: hash the token, load it, check expiry, revocation, audience
+   (`resource`) and tenant, load the user through `McpUser::find_for_mcp`, refuse inactive users.
+   Failure is 401 with `WWW-Authenticate` pointing at the protected-resource metadata.
+6. **Dispatch** (`dispatch.rs`) produces either a single JSON-RPC message or, when the call should
+   stream progress [P16], an SSE stream of progress notifications followed by the response.
+   Notifications and responses from the client return 202.
+
+The modern era validates `_meta`, the `Mcp-Method` and `Mcp-Name` headers, and the version list,
+and stamps every result with `resultType`, `serverInfo` and (for lists and reads) `ttlMs` plus
+`cacheScope: "private"` [P5 P6]. The legacy era stores a connection row with a random session id,
+bound to the token [P8]; `DELETE` ends it.
+
+## 3. Tools and the catalogue
+
+A `Tool` is plain data plus an `Arc<dyn ToolHandler>`. `Tool::new(name).handle(f)` takes a closure
+`(ToolContext, A) -> Future<Output = Result<R, ToolError>>`, where `A: DeserializeOwned +
+JsonSchema` gives the input schema and `R: IntoToolResult` gives the result; `Json<T>` with
+`T: Serialize + JsonSchema` adds `outputSchema` and `structuredContent` plus the JSON text [P11].
+`#[mcp::tool]` generates a function returning that builder and submits it to `inventory` under a
+server name, so `Server::new("default").discover()` picks it up [A1]. Schemas come from
+`schemars` 1.x (draft 2020-12); a tool without arguments gets
+`{"type":"object","additionalProperties":false}`.
+
+Groups, access and categories are explicit or derived (§A4); hints are explicit or derived from
+access and name (port of `McpToolAnnotations`) [P12]. The `Catalogue` sorts tools by name once,
+indexes groups and toolsets and precomputes the search text [A7]. Cursors are base64 of the
+offset plus an HMAC so a forged cursor is `-32602` [P9].
+
+## 4. Who may call what
+
+`Principal` is the result of bearer resolution: user id, user type, display name, token id and
+name, scope, tenant, OAuth client id. A tool is allowed when [T3]:
+
+1. the token's scope covers it: `full`, or every permission the tool requires is in the scope, or
+   the scope holds `group:<group>:rw` (or `:ro` for a read tool); and
+2. the `PermissionGate` says the user holds every required permission now.
+
+`PermissionGate` is a trait; the `permission` feature provides `SpatieGate`, which builds a
+`spatie_permission::Subject` from the user's morph type and id (and an optional team resolver) and
+calls `check_permission_to` [T4]. With no gate, a tool that requires permissions is refused.
+Issuance checks every requested permission with the same gate [T2]. Lists filter with the same
+two checks, so `tools/list`, `resources/list`, `prompts/list` and `list_available_tools` agree with
+`tools/call` [T3 A6].
+
+The approval and admin routes authenticate with `laravel::auth::Auth<U>` in the `web` group (or
+the middleware the application chooses), never with the MCP bearer [T9].
+
+## 5. Dangerous actions
+
+`ApprovalPolicy` decides per call [D1]. In `approval` mode `dispatch` does not call the handler:
+it canonicalizes the arguments (sorted keys), encrypts them with `laravel::crypt`, hashes them,
+redacts a display copy, and inserts an `mcp_approvals` row with an HMAC over
+`id|user|token|tool|hash|expires` [D3]. `approval::notify` writes an `mcp_notifications` row,
+broadcasts `mcp.approval.requested` on `private-mcp.approvals.{user}`, and calls the application's
+`ApprovalNotifier` [D4]. The package also exposes `mcp::notify::Database`, a framework notification
+channel that writes the same table, for `#[via(...)]` in application notifications.
+
+The client's answer [D5]:
+
+| Client declared | Answer |
+| --- | --- |
+| `extensions["io.modelcontextprotocol/tasks"]` | `CreateTaskResult` with `taskId` = approval id, `status: "working"` |
+| modern + `elicitation.url` | `input_required` with a URL elicitation to the approval page and a sealed `requestState` |
+| otherwise | `CallToolResult` with `structuredContent.status = "pending_approval"`, `approval_id`, `approval_url`, `poll_tool` |
+
+`POST /mcp/approvals/{id}/approve` (session user = approval owner) sets `approved`, then the
+executor claims it with `UPDATE mcp_approvals SET status='executing', claimed_at=? WHERE id=? AND
+status='approved'` (one winner) [D7]. It verifies the HMAC, decrypts and re-hashes the arguments,
+re-checks the token and permissions, enters the tenant, runs the handler with a context that says
+`approved`, stores the redacted result and the full result (encrypted), and audits [D10]. Expiry is
+checked in PHP-style application time (epoch seconds), never with SQL `NOW()` [D8].
+
+`tasks/get` maps the row: pending/approved/executing → `working`; executed → `completed` with the
+stored result; rejected → `completed` with an error result; expired → `failed` with a JSON-RPC
+error; cancelled → `cancelled` [P21 D9]. `tasks/cancel` cancels a pending approval.
+
+`confirm_flag` mode injects a `confirm` boolean into the input schema, marks the tool destructive,
+and refuses without `confirm: true` with the PHP message [D2].
+
+## 6. Files
+
+`FileInput` deserializes from `{ "base64": .., "filename": .., "mime_type": .. }`,
+`{ "url": .. }` or `{ "upload_id": .. }`. `ctx.files().load(&input, &FileRules)` returns verified
+bytes: size limits (base64 length first) [F1], `infer`-based sniffing against the allow-list with
+SVG/HTML refused unless allowed [F2], the SSRF-safe fetcher for URLs [F4], the scanner hook [F5].
+`request_upload` creates an `mcp_uploads` row and a storage `temporary_upload_url_with_type`
+[F3]. `FileOutput` produces inline content under `inline_max_bytes` or a `resource_link` to
+`GET /mcp/files/{token}`, where the token is `base64(payload).hmac` with path, disk, host, tenant,
+expiry; the route verifies and streams with `storage::download` [F6]. `files::path::clean`
+normalizes every path [F7] and the tenant prefix is applied under `tenancy` [F8].
+
+The fetcher resolves the host with `tokio::net::lookup_host`, refuses any non-public address,
+and pins `reqwest` to the checked address with `resolve()`, with redirects off and a streamed body
+capped at the limit.
+
+## 7. Audit, limits, tenancy
+
+`audit::Recorder` inserts `mcp_tool_calls` rows and upserts `mcp_connections`. Writes are
+best-effort: a failure is logged with `tracing::error!` and never fails the call. The redactor is a
+port of `ArgumentRedactor` [L2]. Errors become `ToolError::Internal` with a reference id; only the
+reference and a safe message are stored or returned [L3]. The size cap measures the serialized
+result and replaces it with a tool error [L4].
+
+Rate limits use `laravel::rate_limit::attempt` with keys `mcp:call:{token}` and
+`mcp:call:{token}:{tool}`; the meta tools count their inner call [L5].
+
+Under `tenancy` every table has a nullable `tenant_id`; `tenant::current()` reads
+`tenancy::current_id()` and every query adds `tenant_id = ?` (or `IS NULL` in central context).
+Tokens store their tenant; a mismatch is 401. The executor re-enters the tenant with
+`tenancy::run` [L8].
+
+## 8. Tables
+
+All times are epoch seconds (`big_integer`), so comparisons are identical on every driver and
+don't depend on the database session's time zone. JSON is stored as text.
+
+| Table | Purpose |
+| --- | --- |
+| `mcp_tokens` | tokens: hash, prefix, name, user, scope, source (`manual`/`oauth`), client, resource, tenant, expiry, revoked, last used, refresh hash and family |
+| `mcp_oauth_clients` | registered and CIMD clients |
+| `mcp_oauth_codes` | authorization codes (hash, client, redirect, challenge, resource, scope, user, expiry, used) |
+| `mcp_connections` | connections and legacy sessions |
+| `mcp_tool_calls` | audit log |
+| `mcp_approvals` | pending and decided approvals |
+| `mcp_notifications` | database notifications |
+| `mcp_uploads` | presigned uploads |
+| `mcp_used_states` | single-use sealed request states |
+
+## 9. Tests
+
+Integration tests run a real application on SQLite in memory (`tests/common`), with the
+`spatie-laravel-permission` tables for the `permission` tests. PostgreSQL tests (and the tenancy
+tests) run against `MCP_TEST_POSTGRES_URL` or the local socket and skip when it isn't reachable;
+`MCP_TEST_STRICT=1` turns a skip into a failure for CI.

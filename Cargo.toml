@@ -1,0 +1,56 @@
+[package]
+name = "laravel-rust-mcp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "MCP server for Laravel Rust apps: tools from your handlers, OAuth 2.1, permission-bound tokens, in-app approval of dangerous actions, safe file transfer and an audit log."
+license = "MIT"
+authors = ["Eng-Abdelrahman-Mostafa"]
+readme = "README.md"
+repository = "https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp"
+keywords = ["laravel", "mcp", "oauth", "axum", "model-context-protocol"]
+categories = ["web-programming", "authentication"]
+include = ["src/**", "database/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[workspace]
+members = [".", "macros"]
+
+[lib]
+name = "mcp"
+
+[features]
+default = ["postgres"]
+postgres = ["laravel-rust/database-postgres"]
+mysql = ["laravel-rust/database-mysql"]
+sqlite = ["laravel-rust/database-sqlite"]
+# Required permissions on tools and token scopes checked against spatie-laravel-permission.
+permission = ["dep:spatie-laravel-permission"]
+# Tenant-aware servers through laravel-rust-tenants.
+tenancy = ["dep:laravel-rust-tenants"]
+
+[dependencies]
+laravel-rust = { version = "=0.3.0", default-features = false, features = ["database"] }
+laravel-rust-mcp-macros = { version = "=0.1.0", path = "macros" }
+spatie-laravel-permission = { version = "=0.1.5", optional = true }
+laravel-rust-tenants = { version = "0.4", default-features = false, optional = true }
+base64 = "0.22"
+futures = "0.3"
+hmac = "0.12"
+infer = "0.19"
+inventory = "0.3"
+rand = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4", "v7"] }
+
+[dev-dependencies]
+laravel-rust = { version = "=0.3.0", default-features = false, features = ["database-sqlite"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }

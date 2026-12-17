@@ -1,0 +1,17 @@
+[package]
+name = "laravel-rust-mcp-macros"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Attribute macros for laravel-rust-mcp."
+license = "MIT"
+authors = ["Eng-Abdelrahman-Mostafa"]
+repository = "https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "extra-traits"] }
