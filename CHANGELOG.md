@@ -4,6 +4,13 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-17
+
+### Changed
+
+- Documentation only: a cover image and a Support section at the top of the README, and Gumroad
+  links on the repository's Sponsor button.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
@@ -48,4 +55,5 @@ All notable changes to this crate are documented here. The format follows
 - `mcp:prune` with `--days` and `--dry-run`.
 - Example application `examples/blog`.
 
+[0.1.1]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.0
