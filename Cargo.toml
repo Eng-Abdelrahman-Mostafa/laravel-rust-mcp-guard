@@ -9,7 +9,7 @@ authors = ["Eng-Abdelrahman-Mostafa"]
 readme = "README.md"
 repository = "https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard"
 documentation = "https://docs.rs/laravel-rust-mcp-guard"
-keywords = ["laravel", "mcp", "oauth", "axum", "model-context-protocol"]
+keywords = ["laravel", "mcp", "oauth", "axum", "ai-agents"]
 categories = ["web-programming", "authentication"]
 include = ["src/**", "database/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
 
