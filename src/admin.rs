@@ -414,10 +414,13 @@ pub async fn activity_show<U: McpUser>(
     let service = service().await?;
     let everyone = manages(&service, &user).await?;
     let tenant = crate::tenant::current();
-    let row = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tool_calls WHERE id = {id} AND tenant_id = {tenant}")
-        .select_one()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let row = db::query!(
+        crate::db::CENTRAL,
+        "SELECT * FROM mcp_tool_calls WHERE id = {id} AND tenant_id = {tenant}"
+    )
+    .select_one()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
     if !everyone && opt::<String>(&row, "user_id").as_deref() != Some(user.mcp_id().as_str()) {
         return Err(laravel::abort(404));
     }

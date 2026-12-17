@@ -49,7 +49,9 @@ pub struct Mcp {
 /// Requests running in legacy sessions, so `notifications/cancelled` can stop them.
 #[derive(Debug, Default)]
 pub(crate) struct Inflight {
-    calls: std::sync::Mutex<std::collections::HashMap<(i64, String), tokio_util::sync::CancellationToken>>,
+    calls: std::sync::Mutex<
+        std::collections::HashMap<(i64, String), tokio_util::sync::CancellationToken>,
+    >,
 }
 
 /// Removes a request from [`Inflight`] when it finishes.
@@ -78,7 +80,10 @@ impl Inflight {
         if let Ok(mut calls) = self.calls.lock() {
             calls.insert(key.clone(), token);
         }
-        InflightGuard { inflight: self, key }
+        InflightGuard {
+            inflight: self,
+            key,
+        }
     }
 
     /// Cancel a request of a session; whether it was running.

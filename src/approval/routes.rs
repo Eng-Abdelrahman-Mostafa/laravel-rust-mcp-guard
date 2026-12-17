@@ -86,6 +86,15 @@ async fn find_visible<U: McpUser>(
     Ok(approval)
 }
 
+/// Whether the request asks for the HTML page: a browser navigation names `text/html` in Accept.
+/// API clients (`fetch` defaults to `*/*`) get JSON.
+fn wants_html(request: &Request) -> bool {
+    !request.wants_json()
+        && request
+            .header("accept")
+            .is_some_and(|accept| accept.to_ascii_lowercase().contains("text/html"))
+}
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -105,7 +114,7 @@ pub async fn show<U: McpUser>(
     let base = base_url(&request);
     let url = approval_url(&service, &base, &approval.id);
     let json = approval.to_json(&url);
-    if request.wants_json() || !request.accepts(&["text/html"]) {
+    if !wants_html(&request) {
         return Ok(Json(json).into_response());
     }
     let prefix = service.config.prefix();
@@ -178,7 +187,7 @@ async fn decide_route<U: McpUser>(
     match outcome {
         Ok(approval) => {
             let url = approval_url(&service, &base, &approval.id);
-            if request.wants_json() || !request.accepts(&["text/html"]) {
+            if !wants_html(&request) {
                 Ok(Json(json!({ "data": approval.to_json(&url) })).into_response())
             } else {
                 Ok(laravel::http::Redirect::to(format!(

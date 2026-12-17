@@ -249,11 +249,14 @@ impl TokenStore {
     }
 
     async fn find_by_hash(hash: &str) -> laravel::Result<Option<TokenRecord>> {
-        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE token_hash = {hash}")
-            .select_one()
-            .await?
-            .map(|row| TokenRecord::from_row(&row))
-            .transpose()
+        db::query!(
+            crate::db::CENTRAL,
+            "SELECT * FROM mcp_tokens WHERE token_hash = {hash}"
+        )
+        .select_one()
+        .await?
+        .map(|row| TokenRecord::from_row(&row))
+        .transpose()
     }
 
     /// Find a token by its plain value, in any tenant (the caller compares the tenant).
@@ -275,11 +278,14 @@ impl TokenStore {
     /// Fails when the database fails.
     pub async fn find(id: i64) -> laravel::Result<Option<TokenRecord>> {
         let tenant = crate::tenant::current();
-        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE id = {id} AND tenant_id = {tenant}")
-            .select_one()
-            .await?
-            .map(|row| TokenRecord::from_row(&row))
-            .transpose()
+        db::query!(
+            crate::db::CENTRAL,
+            "SELECT * FROM mcp_tokens WHERE id = {id} AND tenant_id = {tenant}"
+        )
+        .select_one()
+        .await?
+        .map(|row| TokenRecord::from_row(&row))
+        .transpose()
     }
 
     /// Tokens of the current tenant, newest first: one user's, or everyone's for `None`.
@@ -326,9 +332,12 @@ impl TokenStore {
     /// Fails when the database fails.
     pub async fn touch(id: i64) -> laravel::Result<()> {
         let at = now();
-        db::query!(crate::db::CENTRAL, "UPDATE mcp_tokens SET last_used_at = {at} WHERE id = {id}")
-            .update()
-            .await?;
+        db::query!(
+            crate::db::CENTRAL,
+            "UPDATE mcp_tokens SET last_used_at = {at} WHERE id = {id}"
+        )
+        .update()
+        .await?;
         Ok(())
     }
 
@@ -353,7 +362,9 @@ impl TokenStore {
                 .await?;
             return Ok(Refreshed::ReuseDetected);
         }
-        let Some(row) = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tokens WHERE refresh_hash = {hash} AND tenant_id = {tenant}"
+        let Some(row) = db::query!(
+            crate::db::CENTRAL,
+            "SELECT * FROM mcp_tokens WHERE refresh_hash = {hash} AND tenant_id = {tenant}"
         )
         .select_one()
         .await?

@@ -25,8 +25,8 @@ use std::sync::Arc;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
-use laravel::http::{IntoMiddleware, Method, MiddlewareGroup};
 use laravel::http::middleware::LimitBody;
+use laravel::http::{IntoMiddleware, Method, MiddlewareGroup};
 
 use crate::approval::ApprovalNotifier;
 use crate::audit::Redactor;
@@ -123,7 +123,11 @@ impl<U: McpUser> McpServiceProvider<U> {
     #[must_use]
     pub fn server(mut self, server: Server) -> Self {
         match server.build() {
-            Ok(runtime) if RESERVED.iter().any(|reserved| runtime.path.ends_with(&format!("/{reserved}"))) => {
+            Ok(runtime)
+                if RESERVED
+                    .iter()
+                    .any(|reserved| runtime.path.ends_with(&format!("/{reserved}"))) =>
+            {
                 self.errors.push(format!(
                     "MCP server '{}' uses the path {}, which the package's own routes use",
                     runtime.name, runtime.path
@@ -237,115 +241,119 @@ impl<U: McpUser> McpServiceProvider<U> {
             .collect();
         let open_prefix = prefix.clone();
         let middleware = self.middleware.clone();
-        app.routing().routes(move |route| route.middleware(middleware).group(move |route| {
-            for (name, path) in servers {
-                let post_name = name.clone();
-                route
-                    .post(&path, move |request: laravel::http::Request| {
-                        crate::endpoint::post(post_name.clone(), request)
-                    })
-                    .middleware(LimitBody::bytes(request_limit));
-                let get_name = name.clone();
-                route.get(&path, move || crate::endpoint::get(get_name.clone()));
-                let delete_name = name.clone();
-                route.delete(&path, move |request: laravel::http::Request| {
-                    crate::endpoint::delete(delete_name.clone(), request)
-                });
-                route.on(&[Method::OPTIONS], &path, crate::oauth::preflight);
-                let metadata = format!("/.well-known/oauth-protected-resource{path}");
-                route.get(&metadata, crate::oauth::protected_resource);
-                route.on(&[Method::OPTIONS], &metadata, crate::oauth::preflight);
-            }
-            route.get(
-                "/.well-known/oauth-protected-resource",
-                crate::oauth::protected_resource,
-            );
-            for path in [
-                "/.well-known/oauth-authorization-server".to_owned(),
-                format!("/.well-known/oauth-authorization-server{open_prefix}"),
-            ] {
-                route.get(&path, crate::oauth::authorization_server);
-                route.on(&[Method::OPTIONS], &path, crate::oauth::preflight);
-            }
-            route.post(&format!("{open_prefix}/oauth/token"), crate::oauth::token);
-            route.post(
-                &format!("{open_prefix}/oauth/register"),
-                crate::oauth::register,
-            );
-            route.post(&format!("{open_prefix}/oauth/revoke"), crate::oauth::revoke);
-            for endpoint in ["token", "register", "revoke"] {
-                route.on(
-                    &[Method::OPTIONS],
-                    &format!("{open_prefix}/oauth/{endpoint}"),
-                    crate::oauth::preflight,
+        app.routing().routes(move |route| {
+            route.middleware(middleware).group(move |route| {
+                for (name, path) in servers {
+                    let post_name = name.clone();
+                    route
+                        .post(&path, move |request: laravel::http::Request| {
+                            crate::endpoint::post(post_name.clone(), request)
+                        })
+                        .middleware(LimitBody::bytes(request_limit));
+                    let get_name = name.clone();
+                    route.get(&path, move || crate::endpoint::get(get_name.clone()));
+                    let delete_name = name.clone();
+                    route.delete(&path, move |request: laravel::http::Request| {
+                        crate::endpoint::delete(delete_name.clone(), request)
+                    });
+                    route.on(&[Method::OPTIONS], &path, crate::oauth::preflight);
+                    let metadata = format!("/.well-known/oauth-protected-resource{path}");
+                    route.get(&metadata, crate::oauth::protected_resource);
+                    route.on(&[Method::OPTIONS], &metadata, crate::oauth::preflight);
+                }
+                route.get(
+                    "/.well-known/oauth-protected-resource",
+                    crate::oauth::protected_resource,
                 );
-            }
-            route.get(
-                &format!("{open_prefix}/files/download"),
-                crate::files::routes::download,
-            );
-            route
-                .put(
-                    &format!("{open_prefix}/files/upload/{{id}}"),
-                    crate::files::routes::upload,
-                )
-                .middleware(LimitBody::bytes(upload_limit));
-        }));
+                for path in [
+                    "/.well-known/oauth-authorization-server".to_owned(),
+                    format!("/.well-known/oauth-authorization-server{open_prefix}"),
+                ] {
+                    route.get(&path, crate::oauth::authorization_server);
+                    route.on(&[Method::OPTIONS], &path, crate::oauth::preflight);
+                }
+                route.post(&format!("{open_prefix}/oauth/token"), crate::oauth::token);
+                route.post(
+                    &format!("{open_prefix}/oauth/register"),
+                    crate::oauth::register,
+                );
+                route.post(&format!("{open_prefix}/oauth/revoke"), crate::oauth::revoke);
+                for endpoint in ["token", "register", "revoke"] {
+                    route.on(
+                        &[Method::OPTIONS],
+                        &format!("{open_prefix}/oauth/{endpoint}"),
+                        crate::oauth::preflight,
+                    );
+                }
+                route.get(
+                    &format!("{open_prefix}/files/download"),
+                    crate::files::routes::download,
+                );
+                route
+                    .put(
+                        &format!("{open_prefix}/files/upload/{{id}}"),
+                        crate::files::routes::upload,
+                    )
+                    .middleware(LimitBody::bytes(upload_limit));
+            })
+        });
         let web_prefix = prefix;
         let console_routes = self.console_routes;
         let console_middleware = self.console_middleware.clone();
-        app.routing().web(move |route| route.middleware(console_middleware).group(move |route| {
-            let p = web_prefix;
-            route.get(
-                &format!("{p}/oauth/authorize"),
-                crate::oauth::authorize::<U>,
-            );
-            route.post(&format!("{p}/oauth/authorize"), crate::oauth::decide::<U>);
-            if !console_routes {
-                return;
-            }
-            route.get(
-                &format!("{p}/approvals"),
-                crate::approval::routes::index::<U>,
-            );
-            route.get(
-                &format!("{p}/approvals/{{id}}"),
-                crate::approval::routes::show::<U>,
-            );
-            route.post(
-                &format!("{p}/approvals/{{id}}/approve"),
-                crate::approval::routes::approve::<U>,
-            );
-            route.post(
-                &format!("{p}/approvals/{{id}}/reject"),
-                crate::approval::routes::reject::<U>,
-            );
-            route.get(
-                &format!("{p}/notifications"),
-                crate::approval::routes::notifications::<U>,
-            );
-            route.post(
-                &format!("{p}/notifications/read"),
-                crate::approval::routes::mark_read::<U>,
-            );
-            route.get(&format!("{p}/tokens"), crate::admin::tokens::<U>);
-            route.post(&format!("{p}/tokens"), crate::admin::create_token::<U>);
-            route.delete(
-                &format!("{p}/tokens/{{id}}"),
-                crate::admin::revoke_token::<U>,
-            );
-            route.get(&format!("{p}/catalogue"), crate::admin::catalogue::<U>);
-            route.get(
-                &format!("{p}/admin/connections"),
-                crate::admin::connections::<U>,
-            );
-            route.get(&format!("{p}/admin/activity"), crate::admin::activity::<U>);
-            route.get(
-                &format!("{p}/admin/activity/{{id}}"),
-                crate::admin::activity_show::<U>,
-            );
-            route.get(&format!("{p}/admin/summary"), crate::admin::summary::<U>);
-        }));
+        app.routing().web(move |route| {
+            route.middleware(console_middleware).group(move |route| {
+                let p = web_prefix;
+                route.get(
+                    &format!("{p}/oauth/authorize"),
+                    crate::oauth::authorize::<U>,
+                );
+                route.post(&format!("{p}/oauth/authorize"), crate::oauth::decide::<U>);
+                if !console_routes {
+                    return;
+                }
+                route.get(
+                    &format!("{p}/approvals"),
+                    crate::approval::routes::index::<U>,
+                );
+                route.get(
+                    &format!("{p}/approvals/{{id}}"),
+                    crate::approval::routes::show::<U>,
+                );
+                route.post(
+                    &format!("{p}/approvals/{{id}}/approve"),
+                    crate::approval::routes::approve::<U>,
+                );
+                route.post(
+                    &format!("{p}/approvals/{{id}}/reject"),
+                    crate::approval::routes::reject::<U>,
+                );
+                route.get(
+                    &format!("{p}/notifications"),
+                    crate::approval::routes::notifications::<U>,
+                );
+                route.post(
+                    &format!("{p}/notifications/read"),
+                    crate::approval::routes::mark_read::<U>,
+                );
+                route.get(&format!("{p}/tokens"), crate::admin::tokens::<U>);
+                route.post(&format!("{p}/tokens"), crate::admin::create_token::<U>);
+                route.delete(
+                    &format!("{p}/tokens/{{id}}"),
+                    crate::admin::revoke_token::<U>,
+                );
+                route.get(&format!("{p}/catalogue"), crate::admin::catalogue::<U>);
+                route.get(
+                    &format!("{p}/admin/connections"),
+                    crate::admin::connections::<U>,
+                );
+                route.get(&format!("{p}/admin/activity"), crate::admin::activity::<U>);
+                route.get(
+                    &format!("{p}/admin/activity/{{id}}"),
+                    crate::admin::activity_show::<U>,
+                );
+                route.get(&format!("{p}/admin/summary"), crate::admin::summary::<U>);
+            })
+        });
     }
 }
 

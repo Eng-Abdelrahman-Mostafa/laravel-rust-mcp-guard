@@ -302,11 +302,14 @@ impl ApprovalStore {
     /// Fails when the database fails.
     pub async fn find(id: &str) -> laravel::Result<Option<Approval>> {
         let tenant = crate::tenant::current();
-        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_approvals WHERE id = {id} AND tenant_id = {tenant}")
-            .select_one()
-            .await?
-            .map(|row| Approval::from_row(&row))
-            .transpose()
+        db::query!(
+            crate::db::CENTRAL,
+            "SELECT * FROM mcp_approvals WHERE id = {id} AND tenant_id = {tenant}"
+        )
+        .select_one()
+        .await?
+        .map(|row| Approval::from_row(&row))
+        .transpose()
     }
 
     /// Approvals of the current tenant, newest first, optionally one user's and one status's.

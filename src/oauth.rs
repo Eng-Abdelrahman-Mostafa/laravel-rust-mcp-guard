@@ -264,7 +264,9 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
 
 async fn stored_client(client_id: &str) -> laravel::Result<Option<(Client, String, Option<i64>)>> {
     let tenant = crate::tenant::current();
-    let Some(row) = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_oauth_clients WHERE client_id = {client_id} AND tenant_id = {tenant}"
+    let Some(row) = db::query!(
+        crate::db::CENTRAL,
+        "SELECT * FROM mcp_oauth_clients WHERE client_id = {client_id} AND tenant_id = {tenant}"
     )
     .select_one()
     .await?
@@ -710,7 +712,9 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
             };
             let id: i64 = row.try_get("id")?;
             let at = now();
-            let spent = db::query!(crate::db::CENTRAL, "UPDATE mcp_oauth_codes SET used_at = {at} WHERE id = {id} AND used_at IS NULL"
+            let spent = db::query!(
+                crate::db::CENTRAL,
+                "UPDATE mcp_oauth_codes SET used_at = {at} WHERE id = {id} AND used_at IS NULL"
             )
             .update()
             .await?;
@@ -764,9 +768,12 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
             new.refresh_expires_at = Some(Some(at + days * 86_400));
             let issued = TokenStore::issue(new).await?;
             let token_id = issued.record.id;
-            db::query!(crate::db::CENTRAL, "UPDATE mcp_oauth_codes SET token_id = {token_id} WHERE id = {id}")
-                .update()
-                .await?;
+            db::query!(
+                crate::db::CENTRAL,
+                "UPDATE mcp_oauth_codes SET token_id = {token_id} WHERE id = {id}"
+            )
+            .update()
+            .await?;
             db::query!(crate::db::CENTRAL, "UPDATE mcp_oauth_clients SET last_used_at = {at} WHERE client_id = {client_id} AND tenant_id = {tenant}")
                 .update()
                 .await?;

@@ -415,7 +415,8 @@ pub(crate) async fn task_method(
             ApprovalStore::cancel(&approval.id)
                 .await
                 .map_err(|error| RpcError::internal(&error.to_string()))?;
-            Ok(json!({}))
+            let cancelled = own_approval(call, id).await?;
+            Ok(task_json(&cancelled, &url))
         }
     }
 }

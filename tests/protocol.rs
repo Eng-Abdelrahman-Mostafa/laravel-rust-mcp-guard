@@ -77,7 +77,12 @@ async fn headers_must_match_the_body() {
     assert_eq!(version.json()["error"]["code"], -32020);
 
     // Mcp-Name must repeat the tool name, plain or in the base64 form.
-    let call = body(8, "tools/call", json!({ "name": "echo", "arguments": { "text": "x" } }), json!({}));
+    let call = body(
+        8,
+        "tools/call",
+        json!({ "name": "echo", "arguments": { "text": "x" } }),
+        json!({}),
+    );
     let wrong_name = app
         .post("/mcp")
         .header("accept", "application/json, text/event-stream")
@@ -119,7 +124,12 @@ async fn unsupported_versions_and_missing_meta_are_rejected() {
     let error = &response.json()["error"];
     assert_eq!(error["code"], -32022);
     assert_eq!(error["data"]["requested"], "2099-01-01");
-    assert!(error["data"]["supported"].as_array().unwrap().contains(&json!(MODERN)));
+    assert!(
+        error["data"]["supported"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(MODERN))
+    );
 
     let mut no_capabilities = body(4, "tools/list", json!({}), json!({}));
     no_capabilities["params"]["_meta"]
@@ -182,7 +192,9 @@ async fn transport_rules() {
 
     let mut notification = body(1, "notifications/initialized", json!({}), json!({}));
     notification.as_object_mut().unwrap().remove("id");
-    send(&app, "/mcp", &token, &notification).await.assert_status(202);
+    send(&app, "/mcp", &token, &notification)
+        .await
+        .assert_status(202);
 
     app.get("/mcp").token(&token).await.assert_status(405);
 }
@@ -192,7 +204,9 @@ async fn an_allowed_browser_origin_gets_cors_headers() {
     let app = builder_with(Backend::Sqlite, provider())
         .with_env("MCP_ALLOWED_ORIGINS", "https://console.example")
         .create();
-    let token = app.scope(async || token(&account("ada@example.com").await).await).await;
+    let token = app
+        .scope(async || token(&account("ada@example.com").await).await)
+        .await;
     let response = app
         .post("/mcp")
         .header("origin", "https://console.example")
@@ -219,11 +233,20 @@ async fn tools_list_shows_only_allowed_tools_with_schemas_and_hints() {
     let result = response.json()["result"].clone();
     assert_eq!(result["cacheScope"], "private");
     let tools = result["tools"].as_array().unwrap();
-    let names: Vec<&str> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
     assert!(names.contains(&"echo"));
     assert!(names.contains(&"get_post"), "posts.view was granted");
-    assert!(!names.contains(&"delete_post"), "posts.delete wasn't granted");
-    assert!(!names.contains(&"hidden"), "register = false keeps it out of discover");
+    assert!(
+        !names.contains(&"delete_post"),
+        "posts.delete wasn't granted"
+    );
+    assert!(
+        !names.contains(&"hidden"),
+        "register = false keeps it out of discover"
+    );
     assert!(names.contains(&"list_available_tools"));
     let mut sorted = names.clone();
     sorted.sort_unstable();
@@ -235,11 +258,17 @@ async fn tools_list_shows_only_allowed_tools_with_schemas_and_hints() {
     assert_eq!(echo["inputSchema"]["required"], json!(["text"]));
     assert_eq!(echo["annotations"]["readOnlyHint"], true);
 
-    let get_post = tools.iter().find(|tool| tool["name"] == "get_post").unwrap();
+    let get_post = tools
+        .iter()
+        .find(|tool| tool["name"] == "get_post")
+        .unwrap();
     assert_eq!(get_post["outputSchema"]["type"], "object");
 
     let hello = tools.iter().find(|tool| tool["name"] == "hello").unwrap();
-    assert_eq!(hello["inputSchema"], json!({ "type": "object", "additionalProperties": false }));
+    assert_eq!(
+        hello["inputSchema"],
+        json!({ "type": "object", "additionalProperties": false })
+    );
 }
 
 #[laravel::test]
@@ -251,17 +280,24 @@ async fn tools_list_pages_with_sealed_cursors() {
             config.set(mcp);
         })
         .create();
-    let token = app.scope(async || token(&account("ada@example.com").await).await).await;
+    let token = app
+        .scope(async || token(&account("ada@example.com").await).await)
+        .await;
     let mut seen = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let params = cursor.as_ref().map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+        let params = cursor
+            .as_ref()
+            .map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
         let response = rpc(&app, &token, "tools/list", params).await;
         response.assert_status(200);
         let result = response.json()["result"].clone();
         let page = result["tools"].as_array().unwrap();
         assert!(page.len() <= 4);
-        seen.extend(page.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()));
+        seen.extend(
+            page.iter()
+                .map(|tool| tool["name"].as_str().unwrap().to_owned()),
+        );
         match result["nextCursor"].as_str() {
             Some(next) => cursor = Some(next.to_owned()),
             None => break,
@@ -272,7 +308,13 @@ async fn tools_list_pages_with_sealed_cursors() {
     assert_eq!(seen, unique);
     assert!(seen.len() > 4);
 
-    let forged = rpc(&app, &token, "tools/list", json!({ "cursor": "b2Zmc2V0OjQ" })).await;
+    let forged = rpc(
+        &app,
+        &token,
+        "tools/list",
+        json!({ "cursor": "b2Zmc2V0OjQ" }),
+    )
+    .await;
     forged.assert_status(200);
     assert_eq!(forged.json()["error"]["code"], -32602);
 }
@@ -298,7 +340,10 @@ async fn tool_results_structured_output_and_errors() {
     let (app, token) = setup().await;
 
     let post = call(&app, &token, "get_post", json!({ "id": 3 })).await;
-    assert_eq!(post["structuredContent"], json!({ "id": 3, "title": "Post 3" }));
+    assert_eq!(
+        post["structuredContent"],
+        json!({ "id": 3, "title": "Post 3" })
+    );
     assert_eq!(post["isError"], false);
     assert_eq!(post["resultType"], "complete");
     let text_json: Value = serde_json::from_str(&text(&post)).unwrap();
@@ -307,7 +352,13 @@ async fn tool_results_structured_output_and_errors() {
     let who = call(&app, &token, "who_called", json!({})).await;
     assert!(text(&who).ends_with("|ada@example.com"));
 
-    let sum = call(&app, &token, "sum_numbers", json!({ "numbers": [1, 2, 3.5] })).await;
+    let sum = call(
+        &app,
+        &token,
+        "sum_numbers",
+        json!({ "numbers": [1, 2, 3.5] }),
+    )
+    .await;
     assert_eq!(text(&sum), "6.5");
 
     let invalid = call(&app, &token, "sum_numbers", json!({ "numbers": "nope" })).await;
@@ -320,11 +371,20 @@ async fn tool_results_structured_output_and_errors() {
     let exploded = call(&app, &token, "explode", json!({})).await;
     assert_eq!(exploded["isError"], true);
     let message = text(&exploded);
-    assert!(!message.contains("hunter2"), "internal details stay out of results: {message}");
+    assert!(
+        !message.contains("hunter2"),
+        "internal details stay out of results: {message}"
+    );
     assert!(!message.contains("10.0.0.5"));
     assert!(message.to_lowercase().contains("reference"));
 
-    let unknown = rpc(&app, &token, "tools/call", json!({ "name": "no_such_tool", "arguments": {} })).await;
+    let unknown = rpc(
+        &app,
+        &token,
+        "tools/call",
+        json!({ "name": "no_such_tool", "arguments": {} }),
+    )
+    .await;
     assert_eq!(unknown.json()["error"]["code"], -32602);
 
     let forbidden = call(&app, &token, "delete_post", json!({ "id": 1 })).await;
@@ -341,13 +401,28 @@ async fn resources_and_templates() {
     assert_eq!(resources[0]["uri"], "app://about");
 
     let templates = rpc(&app, &token, "resources/templates/list", json!({})).await;
-    assert_eq!(templates.json()["result"]["resourceTemplates"][0]["uriTemplate"], "app://posts/{id}");
+    assert_eq!(
+        templates.json()["result"]["resourceTemplates"][0]["uriTemplate"],
+        "app://posts/{id}"
+    );
 
-    let read = rpc(&app, &token, "resources/read", json!({ "uri": "app://posts/42" })).await;
+    let read = rpc(
+        &app,
+        &token,
+        "resources/read",
+        json!({ "uri": "app://posts/42" }),
+    )
+    .await;
     read.assert_status(200);
     assert_eq!(read.json()["result"]["contents"][0]["text"], "post 42");
 
-    let missing = rpc(&app, &token, "resources/read", json!({ "uri": "app://nothing" })).await;
+    let missing = rpc(
+        &app,
+        &token,
+        "resources/read",
+        json!({ "uri": "app://nothing" }),
+    )
+    .await;
     assert!(missing.json()["error"]["code"].as_i64().is_some());
 
     let completion = rpc(
@@ -357,16 +432,27 @@ async fn resources_and_templates() {
         json!({ "ref": { "type": "ref/resource", "uri": "app://posts/{id}" }, "argument": { "name": "id", "value": "1" } }),
     )
     .await;
-    assert_eq!(completion.json()["result"]["completion"]["values"], json!(["1", "10"]));
+    assert_eq!(
+        completion.json()["result"]["completion"]["values"],
+        json!(["1", "10"])
+    );
 }
 
 #[laravel::test]
 async fn resources_respect_permissions() {
     let app = app();
-    let token = app.scope(async || token(&account("bob@example.com").await).await).await;
+    let token = app
+        .scope(async || token(&account("bob@example.com").await).await)
+        .await;
     let templates = rpc(&app, &token, "resources/templates/list", json!({})).await;
     assert_eq!(templates.json()["result"]["resourceTemplates"], json!([]));
-    let read = rpc(&app, &token, "resources/read", json!({ "uri": "app://posts/42" })).await;
+    let read = rpc(
+        &app,
+        &token,
+        "resources/read",
+        json!({ "uri": "app://posts/42" }),
+    )
+    .await;
     assert!(read.json()["error"].is_object(), "{}", read.text());
 }
 
@@ -375,17 +461,47 @@ async fn prompts() {
     let (app, token) = setup().await;
     let list = rpc(&app, &token, "prompts/list", json!({})).await;
     let prompts = list.json()["result"]["prompts"].clone();
-    let names: Vec<&str> = prompts.as_array().unwrap().iter().map(|prompt| prompt["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["summarize"], "secret_prompt needs admin.prompts");
+    let names: Vec<&str> = prompts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|prompt| prompt["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["summarize"],
+        "secret_prompt needs admin.prompts"
+    );
     assert_eq!(prompts[0]["arguments"][0]["required"], true);
 
-    let get = rpc(&app, &token, "prompts/get", json!({ "name": "summarize", "arguments": { "post": "2" } })).await;
-    assert_eq!(get.json()["result"]["messages"][0]["content"]["text"], "Summarize post 2");
+    let get = rpc(
+        &app,
+        &token,
+        "prompts/get",
+        json!({ "name": "summarize", "arguments": { "post": "2" } }),
+    )
+    .await;
+    assert_eq!(
+        get.json()["result"]["messages"][0]["content"]["text"],
+        "Summarize post 2"
+    );
 
-    let missing = rpc(&app, &token, "prompts/get", json!({ "name": "summarize", "arguments": {} })).await;
+    let missing = rpc(
+        &app,
+        &token,
+        "prompts/get",
+        json!({ "name": "summarize", "arguments": {} }),
+    )
+    .await;
     assert_eq!(missing.json()["error"]["code"], -32602);
 
-    let hidden = rpc(&app, &token, "prompts/get", json!({ "name": "secret_prompt" })).await;
+    let hidden = rpc(
+        &app,
+        &token,
+        "prompts/get",
+        json!({ "name": "secret_prompt" }),
+    )
+    .await;
     assert!(hidden.json()["error"].is_object());
 
     let completion = rpc(
@@ -395,13 +511,21 @@ async fn prompts() {
         json!({ "ref": { "type": "ref/prompt", "name": "summarize" }, "argument": { "name": "post", "value": "" } }),
     )
     .await;
-    assert_eq!(completion.json()["result"]["completion"]["values"], json!(["1", "2"]));
+    assert_eq!(
+        completion.json()["result"]["completion"]["values"],
+        json!(["1", "2"])
+    );
 }
 
 #[laravel::test]
 async fn progress_streams_over_sse() {
     let (app, token) = setup().await;
-    let mut payload = body(9, "tools/call", json!({ "name": "count_slowly", "arguments": { "steps": 3 } }), json!({}));
+    let mut payload = body(
+        9,
+        "tools/call",
+        json!({ "name": "count_slowly", "arguments": { "steps": 3 } }),
+        json!({}),
+    );
     payload["params"]["_meta"]["progressToken"] = json!("p-1");
     let response = send(&app, "/mcp", &token, &payload).await;
     response.assert_status(200);
@@ -425,11 +549,22 @@ async fn progress_streams_over_sse() {
 async fn elicitation_round_trips_with_a_single_use_sealed_state() {
     let (app, token) = setup().await;
     let capabilities = json!({ "elicitation": { "form": {} } });
-    let first = rpc_with(&app, "/mcp", &token, "tools/call", json!({ "name": "greet", "arguments": {} }), capabilities.clone()).await;
+    let first = rpc_with(
+        &app,
+        "/mcp",
+        &token,
+        "tools/call",
+        json!({ "name": "greet", "arguments": {} }),
+        capabilities.clone(),
+    )
+    .await;
     first.assert_status(200);
     let result = first.json()["result"].clone();
     assert_eq!(result["resultType"], "input_required");
-    assert_eq!(result["inputRequests"]["name"]["method"], "elicitation/create");
+    assert_eq!(
+        result["inputRequests"]["name"]["method"],
+        "elicitation/create"
+    );
     assert_eq!(result["inputRequests"]["name"]["params"]["mode"], "form");
     let state = result["requestState"].as_str().unwrap().to_owned();
 
@@ -439,11 +574,31 @@ async fn elicitation_round_trips_with_a_single_use_sealed_state() {
         "requestState": state,
         "inputResponses": { "name": { "action": "accept", "content": { "name": "Ada" } } }
     });
-    let second = rpc_with(&app, "/mcp", &token, "tools/call", answer.clone(), capabilities.clone()).await;
+    let second = rpc_with(
+        &app,
+        "/mcp",
+        &token,
+        "tools/call",
+        answer.clone(),
+        capabilities.clone(),
+    )
+    .await;
     assert_eq!(text(&second.json()["result"]), "Hello, Ada!");
 
-    let replay = rpc_with(&app, "/mcp", &token, "tools/call", answer, capabilities.clone()).await;
-    assert!(replay.json()["error"].is_object(), "a state is single use: {}", replay.text());
+    let replay = rpc_with(
+        &app,
+        "/mcp",
+        &token,
+        "tools/call",
+        answer,
+        capabilities.clone(),
+    )
+    .await;
+    assert!(
+        replay.json()["error"].is_object(),
+        "a state is single use: {}",
+        replay.text()
+    );
 
     let mut tampered = state.clone();
     tampered.push('x');
@@ -474,8 +629,19 @@ async fn a_state_is_bound_to_its_token() {
         })
         .await;
     let capabilities = json!({ "elicitation": {} });
-    let asked = rpc_with(&app, "/mcp", &first, "tools/call", json!({ "name": "greet", "arguments": {} }), capabilities.clone()).await;
-    let state = asked.json()["result"]["requestState"].as_str().unwrap().to_owned();
+    let asked = rpc_with(
+        &app,
+        "/mcp",
+        &first,
+        "tools/call",
+        json!({ "name": "greet", "arguments": {} }),
+        capabilities.clone(),
+    )
+    .await;
+    let state = asked.json()["result"]["requestState"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let stolen = rpc_with(
         &app,
         "/mcp",
@@ -488,7 +654,12 @@ async fn a_state_is_bound_to_its_token() {
     assert!(stolen.json()["error"].is_object(), "{}", stolen.text());
 }
 
-async fn legacy(app: &Application, token: &str, session: Option<&str>, payload: Value) -> laravel::testing::TestResponse {
+async fn legacy(
+    app: &Application,
+    token: &str,
+    session: Option<&str>,
+    payload: Value,
+) -> laravel::testing::TestResponse {
     let mut request = app
         .post("/mcp")
         .header("accept", "application/json, text/event-stream")
@@ -520,10 +691,19 @@ async fn legacy_sessions() {
     assert_eq!(init.json()["result"]["serverInfo"]["name"], "default");
     let session = init.header("mcp-session-id").unwrap().to_owned();
 
-    let list = legacy(&app, &token, Some(&session), json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
+    let list = legacy(
+        &app,
+        &token,
+        Some(&session),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+    )
+    .await;
     list.assert_status(200);
     assert!(list.json()["result"]["tools"].as_array().unwrap().len() > 3);
-    assert!(list.json()["result"].get("resultType").is_none(), "legacy results carry no resultType");
+    assert!(
+        list.json()["result"].get("resultType").is_none(),
+        "legacy results carry no resultType"
+    );
 
     let echo = legacy(
         &app,
@@ -535,7 +715,13 @@ async fn legacy_sessions() {
     assert_eq!(text(&echo.json()["result"]), "old");
 
     // Errors travel in a 200 before 2026-07-28.
-    let unknown = legacy(&app, &token, Some(&session), json!({ "jsonrpc": "2.0", "id": 3, "method": "nope/nope" })).await;
+    let unknown = legacy(
+        &app,
+        &token,
+        Some(&session),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "nope/nope" }),
+    )
+    .await;
     unknown.assert_status(200);
     assert_eq!(unknown.json()["error"]["code"], -32601);
 
@@ -548,25 +734,49 @@ async fn legacy_sessions() {
     .await;
     cancelled.assert_status(202);
 
-    let no_session = legacy(&app, &token, None, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
+    let no_session = legacy(
+        &app,
+        &token,
+        None,
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" }),
+    )
+    .await;
     no_session.assert_status(400);
-    let unknown_session = legacy(&app, &token, Some("nope"), json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list" })).await;
+    let unknown_session = legacy(
+        &app,
+        &token,
+        Some("nope"),
+        json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list" }),
+    )
+    .await;
     unknown_session.assert_status(404);
 
     // Another token can't use the session.
-    let other = app.scope(async || common::token(&account("eve@example.com").await).await).await;
-    legacy(&app, &other, Some(&session), json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/list" }))
-        .await
-        .assert_status(404);
+    let other = app
+        .scope(async || common::token(&account("eve@example.com").await).await)
+        .await;
+    legacy(
+        &app,
+        &other,
+        Some(&session),
+        json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/list" }),
+    )
+    .await
+    .assert_status(404);
 
     app.delete("/mcp")
         .header("mcp-session-id", &session)
         .token(&token)
         .await
         .assert_status(204);
-    legacy(&app, &token, Some(&session), json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" }))
-        .await
-        .assert_status(404);
+    legacy(
+        &app,
+        &token,
+        Some(&session),
+        json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" }),
+    )
+    .await
+    .assert_status(404);
 }
 
 #[laravel::test]

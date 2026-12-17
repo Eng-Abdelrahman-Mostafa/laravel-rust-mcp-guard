@@ -168,10 +168,13 @@ impl Recorder {
                 .await?;
             }
         }
-        let row = db::query!(crate::db::CENTRAL, "SELECT id FROM mcp_connections WHERE connection_key = {key}")
-            .select_one()
-            .await?
-            .ok_or_else(|| laravel::Error::msg("connection row missing"))?;
+        let row = db::query!(
+            crate::db::CENTRAL,
+            "SELECT id FROM mcp_connections WHERE connection_key = {key}"
+        )
+        .select_one()
+        .await?
+        .ok_or_else(|| laravel::Error::msg("connection row missing"))?;
         row.try_get("id")
     }
 
@@ -248,9 +251,12 @@ impl Recorder {
     /// Fails when the database fails.
     pub async fn end_session(id: i64) -> laravel::Result<()> {
         let at = now();
-        db::query!(crate::db::CENTRAL, "UPDATE mcp_connections SET ended_at = {at} WHERE id = {id}")
-            .update()
-            .await?;
+        db::query!(
+            crate::db::CENTRAL,
+            "UPDATE mcp_connections SET ended_at = {at} WHERE id = {id}"
+        )
+        .update()
+        .await?;
         Ok(())
     }
 }

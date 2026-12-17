@@ -105,10 +105,12 @@ impl Central {
 fn central_connection() -> Option<laravel::db::Connection> {
     let config = laravel::config();
     let tenancy = config.get::<tenancy::TenancyConfig>()?;
-    let name = tenancy
-        .central_connection
-        .clone()
-        .unwrap_or_else(|| config.section::<laravel::config::database::Database>().default.clone());
+    let name = tenancy.central_connection.clone().unwrap_or_else(|| {
+        config
+            .section::<laravel::config::database::Database>()
+            .default
+            .clone()
+    });
     laravel::db::connection(&name).ok()
 }
 

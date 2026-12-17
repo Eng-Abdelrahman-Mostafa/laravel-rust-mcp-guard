@@ -17,8 +17,8 @@ use laravel::hash::PasswordHash;
 use laravel::model::{self, create, model};
 use laravel::testing::{MakesHttpRequests, TestResponse};
 use mcp::{
-    CallToolResult, FileInput, FileRules, Json, McpServiceProvider, Prompt, PromptMessage, PromptResult,
-    Resource, ResourceContents, Server, Tool, ToolContext, ToolError, ToolResult,
+    CallToolResult, FileInput, FileRules, Json, McpServiceProvider, Prompt, PromptMessage,
+    PromptResult, Resource, ResourceContents, Server, Tool, ToolContext, ToolError, ToolResult,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -89,7 +89,10 @@ fn postgres_server() -> String {
 
 fn psql(database: &str, sql: &str) -> bool {
     Command::new("psql")
-        .arg(format!("{}/{database}", postgres_server().trim_end_matches('/')))
+        .arg(format!(
+            "{}/{database}",
+            postgres_server().trim_end_matches('/')
+        ))
         .args(["-v", "ON_ERROR_STOP=1", "-q", "-c", sql])
         .output()
         .is_ok_and(|output| output.status.success())
@@ -99,11 +102,17 @@ impl Backend {
     /// SQLite, and PostgreSQL when it is reachable.
     pub fn available() -> Vec<Backend> {
         let mut backends = vec![Backend::Sqlite];
-        if cfg!(feature = "postgres") && env("MCP_TEST_SKIP_POSTGRES").is_none() && psql("postgres", "SELECT 1") {
+        if cfg!(feature = "postgres")
+            && env("MCP_TEST_SKIP_POSTGRES").is_none()
+            && psql("postgres", "SELECT 1")
+        {
             let _ = psql("postgres", "CREATE DATABASE laravel_rust_mcp_test");
             backends.push(Backend::Postgres);
         } else {
-            assert!(!strict(), "MCP_TEST_STRICT is set, but PostgreSQL isn't available");
+            assert!(
+                !strict(),
+                "MCP_TEST_STRICT is set, but PostgreSQL isn't available"
+            );
             eprintln!("PostgreSQL isn't available; running on SQLite only");
         }
         backends
@@ -123,7 +132,10 @@ impl Backend {
                 std::fs::create_dir_all(&dir).expect("a temporary directory");
                 format!("sqlite://{}/mcp.sqlite?mode=rwc", dir.display())
             }
-            Backend::Postgres => format!("{}/laravel_rust_mcp_test", postgres_server().trim_end_matches('/')),
+            Backend::Postgres => format!(
+                "{}/laravel_rust_mcp_test",
+                postgres_server().trim_end_matches('/')
+            ),
         }
     }
 }
@@ -145,7 +157,10 @@ pub async fn echo(args: EchoArgs) -> ToolResult<String> {
 /// Who is calling.
 #[mcp::tool(name = "who_called", group = "util", read_only)]
 pub async fn who(ctx: ToolContext) -> ToolResult<String> {
-    let account = ctx.user::<Account>().map(|account| account.email.clone()).unwrap_or_default();
+    let account = ctx
+        .user::<Account>()
+        .map(|account| account.email.clone())
+        .unwrap_or_default();
     Ok(format!("{}|{}", ctx.user_id(), account))
 }
 
@@ -179,11 +194,20 @@ pub async fn get_post(_ctx: ToolContext, args: PostArgs) -> ToolResult<Json<Post
 #[mcp::tool(group = "posts", permission = "posts.delete")]
 pub async fn delete_post(ctx: ToolContext, args: PostArgs) -> ToolResult<String> {
     record("delete_post", &args.id.to_string()).await?;
-    Ok(format!("deleted {} (approval {})", args.id, ctx.approval_id().unwrap_or("none")))
+    Ok(format!(
+        "deleted {} (approval {})",
+        args.id,
+        ctx.approval_id().unwrap_or("none")
+    ))
 }
 
 /// Refund an order.
-#[mcp::tool(group = "billing", permission = "billing.refund", category = "money", writes)]
+#[mcp::tool(
+    group = "billing",
+    permission = "billing.refund",
+    category = "money",
+    writes
+)]
 pub async fn refund_order(args: PostArgs) -> ToolResult<String> {
     record("refund_order", &args.id.to_string()).await?;
     Ok(format!("refunded {}", args.id))
@@ -201,7 +225,11 @@ pub async fn update_post(args: PostArgs) -> ToolResult<String> {
 pub async fn count_slowly(ctx: ToolContext, args: CountArgs) -> ToolResult<String> {
     for step in 1..=args.steps {
         ctx.check_cancelled()?;
-        ctx.progress(f64::from(step), Some(f64::from(args.steps)), Some("counting"));
+        ctx.progress(
+            f64::from(step),
+            Some(f64::from(args.steps)),
+            Some("counting"),
+        );
         tokio::time::sleep(std::time::Duration::from_millis(args.delay_ms)).await;
     }
     Ok(format!("counted {}", args.steps))
@@ -221,7 +249,11 @@ pub async fn greet(ctx: ToolContext) -> ToolResult<String> {
     match ctx.elicit("name", "What's your name?", schema)? {
         Some(answer) if answer.accepted() => Ok(format!(
             "Hello, {}!",
-            answer.content.get("name").and_then(Value::as_str).unwrap_or("stranger")
+            answer
+                .content
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("stranger")
         )),
         Some(_) => Ok("Maybe later.".into()),
         None => Ok("Hello, stranger!".into()),
@@ -231,7 +263,9 @@ pub async fn greet(ctx: ToolContext) -> ToolResult<String> {
 /// Fail with a database error.
 #[mcp::tool(group = "util", read_only)]
 pub async fn explode() -> ToolResult<String> {
-    Err(ToolError::internal("connection refused at 10.0.0.5:5432 password=hunter2"))
+    Err(ToolError::internal(
+        "connection refused at 10.0.0.5:5432 password=hunter2",
+    ))
 }
 
 /// Not registered with discover.
@@ -248,10 +282,15 @@ pub struct UploadArgs {
 /// Store an avatar image.
 #[mcp::tool(group = "files", writes)]
 pub async fn set_avatar(ctx: ToolContext, args: UploadArgs) -> ToolResult<Json<Value>> {
-    let rules = FileRules::new().max_bytes(1024 * 1024).allow("image/png").allow("image/jpeg");
+    let rules = FileRules::new()
+        .max_bytes(1024 * 1024)
+        .allow("image/png")
+        .allow("image/jpeg");
     let file = ctx.files().receive(&args.file, &rules).await?;
     let path = ctx.files().store(&file, "avatars").await?;
-    Ok(Json(json!({ "path": path, "mime_type": file.mime_type, "size": file.size() })))
+    Ok(Json(
+        json!({ "path": path, "mime_type": file.mime_type, "size": file.size() }),
+    ))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -264,7 +303,8 @@ pub struct ExportArgs {
 pub async fn export_report(ctx: ToolContext, args: ExportArgs) -> ToolResult<mcp::FileOutput> {
     let disk = laravel::storage::default_disk()?;
     let path = format!("{}reports/report.csv", mcp::tenant::storage_prefix());
-    disk.put(&path, "id,total\n".repeat(args.bytes / 9 + 1).into_bytes()).await?;
+    disk.put(&path, "id,total\n".repeat(args.bytes / 9 + 1).into_bytes())
+        .await?;
     ctx.files().inline_or_link(&path, Some("report.csv")).await
 }
 
@@ -298,7 +338,12 @@ pub fn raw_tool() -> Tool {
             "additionalProperties": false
         }))
         .handle_raw(|_ctx, arguments| async move {
-            let total: f64 = arguments["numbers"].as_array().into_iter().flatten().filter_map(Value::as_f64).sum();
+            let total: f64 = arguments["numbers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_f64)
+                .sum();
             Ok(CallToolResult::text(total.to_string()))
         })
 }
@@ -309,17 +354,29 @@ pub fn resources() -> Vec<Resource> {
             .description("About the shop.")
             .mime_type("text/plain")
             .group("util")
-            .handle(|_ctx: ToolContext, uri: String, _vars: BTreeMap<String, String>| async move {
-                Ok(vec![ResourceContents::text(uri, "text/plain", "A small shop.")])
-            }),
+            .handle(
+                |_ctx: ToolContext, uri: String, _vars: BTreeMap<String, String>| async move {
+                    Ok(vec![ResourceContents::text(
+                        uri,
+                        "text/plain",
+                        "A small shop.",
+                    )])
+                },
+            ),
         Resource::template("app://posts/{id}", "post")
             .description("A post.")
             .group("posts")
             .permission("posts.view")
             .complete_values("id", ["1", "2", "10"])
-            .handle(|_ctx: ToolContext, uri: String, vars: BTreeMap<String, String>| async move {
-                Ok(vec![ResourceContents::text(uri, "text/plain", format!("post {}", vars["id"]))])
-            }),
+            .handle(
+                |_ctx: ToolContext, uri: String, vars: BTreeMap<String, String>| async move {
+                    Ok(vec![ResourceContents::text(
+                        uri,
+                        "text/plain",
+                        format!("post {}", vars["id"]),
+                    )])
+                },
+            ),
     ]
 }
 
@@ -330,18 +387,22 @@ pub fn prompts() -> Vec<Prompt> {
             .argument("post", "The post id", true)
             .group("posts")
             .complete_values("post", ["1", "2"])
-            .handle(|_ctx: ToolContext, arguments: BTreeMap<String, String>| async move {
-                Ok(PromptResult::new(vec![PromptMessage::user(format!(
-                    "Summarize post {}",
-                    arguments["post"]
-                ))]))
-            }),
+            .handle(
+                |_ctx: ToolContext, arguments: BTreeMap<String, String>| async move {
+                    Ok(PromptResult::new(vec![PromptMessage::user(format!(
+                        "Summarize post {}",
+                        arguments["post"]
+                    ))]))
+                },
+            ),
         Prompt::new("secret_prompt")
             .group("admin")
             .permission("admin.prompts")
-            .handle(|_ctx: ToolContext, _arguments: BTreeMap<String, String>| async move {
-                Ok(PromptResult::new(vec![PromptMessage::user("secret")]))
-            }),
+            .handle(
+                |_ctx: ToolContext, _arguments: BTreeMap<String, String>| async move {
+                    Ok(PromptResult::new(vec![PromptMessage::user("secret")]))
+                },
+            ),
     ]
 }
 
@@ -363,16 +424,18 @@ pub fn server() -> Server {
 
 /// A gate backed by the `grants` table.
 pub fn table_gate() -> Arc<dyn mcp::PermissionGate> {
-    mcp::gate_fn(|subject: mcp::PermissionSubject, permission: String| async move {
-        let id = subject.id.clone();
-        let count = laravel::db::query!(
+    mcp::gate_fn(
+        |subject: mcp::PermissionSubject, permission: String| async move {
+            let id = subject.id.clone();
+            let count = laravel::db::query!(
             "SELECT COUNT(*) AS total FROM grants WHERE user_id = {id} AND permission = {permission}"
         )
         .scalar::<i64>()
         .await?
         .unwrap_or(0);
-        Ok(count > 0)
-    })
+            Ok(count > 0)
+        },
+    )
 }
 
 /// The application builder on `backend` with `provider`.
@@ -400,7 +463,9 @@ pub fn builder_with(backend: Backend, provider: McpServiceProvider<Account>) -> 
 
 /// The default provider: the test server and the table gate.
 pub fn provider() -> McpServiceProvider<Account> {
-    McpServiceProvider::<Account>::new().server(server()).gate(table_gate())
+    McpServiceProvider::<Account>::new()
+        .server(server())
+        .gate(table_gate())
 }
 
 /// The default application on SQLite.
@@ -507,8 +572,13 @@ pub async fn send(app: &Application, path: &str, token: &str, payload: &Value) -
         .header("mcp-protocol-version", MODERN)
         .header("mcp-method", &method)
         .body(payload.to_string());
-    if let Some(name) = payload["params"]["name"].as_str().or(payload["params"]["uri"].as_str())
-        && matches!(method.as_str(), "tools/call" | "prompts/get" | "resources/read")
+    if let Some(name) = payload["params"]["name"]
+        .as_str()
+        .or(payload["params"]["uri"].as_str())
+        && matches!(
+            method.as_str(),
+            "tools/call" | "prompts/get" | "resources/read"
+        )
     {
         request = request.header("mcp-name", name);
     }
@@ -520,7 +590,13 @@ pub async fn send(app: &Application, path: &str, token: &str, payload: &Value) -
 
 /// Call a tool and return the JSON-RPC result.
 pub async fn call(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
-    let response = rpc(app, token, "tools/call", json!({ "name": tool, "arguments": arguments })).await;
+    let response = rpc(
+        app,
+        token,
+        "tools/call",
+        json!({ "name": tool, "arguments": arguments }),
+    )
+    .await;
     response.assert_status(200);
     let json = response.json();
     assert!(json.get("error").is_none(), "unexpected error: {json}");
@@ -529,7 +605,10 @@ pub async fn call(app: &Application, token: &str, tool: &str, arguments: Value) 
 
 /// The text of the first content block.
 pub fn text(result: &Value) -> String {
-    result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
+    result["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The SSE `data:` payloads of a response.

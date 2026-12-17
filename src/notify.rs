@@ -79,13 +79,22 @@ impl InboxMessage {
 #[notification::channel(name = "mcp_inbox")]
 impl Inbox {
     async fn send(route: InboxRoute, message: InboxMessage) -> laravel::Result<()> {
-        NotificationStore::push(&route.user_type, &route.user_id, &message.kind, &message.data).await?;
+        NotificationStore::push(
+            &route.user_type,
+            &route.user_id,
+            &message.kind,
+            &message.data,
+        )
+        .await?;
         Ok(())
     }
 
     fn check(message: &InboxMessage) -> laravel::Result<()> {
         if message.kind.is_empty() || message.kind.len() > 100 {
-            return Err(laravel::abort_with(500, "an inbox message kind is 1 to 100 characters"));
+            return Err(laravel::abort_with(
+                500,
+                "an inbox message kind is 1 to 100 characters",
+            ));
         }
         Ok(())
     }

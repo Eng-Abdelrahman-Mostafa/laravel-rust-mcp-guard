@@ -528,6 +528,14 @@ impl Files {
         let status: String = row
             .try_get("status")
             .map_err(|error| ToolError::internal(error.to_string()))?;
+        let expires_at: i64 = row
+            .try_get("expires_at")
+            .map_err(|error| ToolError::internal(error.to_string()))?;
+        if status != "used" && expires_at < at {
+            return Err(ToolError::invalid(
+                "That upload expired. Call request_upload again.",
+            ));
+        }
         if status != "uploaded" {
             return Err(ToolError::invalid(if status == "pending" {
                 "Nothing was uploaded to that URL yet."
@@ -542,7 +550,9 @@ impl Files {
             .try_get("filename")
             .map_err(|error| ToolError::internal(error.to_string()))?;
         let mime: Option<String> = crate::db::opt(&row, "mime_type");
-        let claimed = laravel::db::query!(crate::db::CENTRAL, "UPDATE mcp_uploads SET status = 'used' WHERE id = {id} AND status = 'uploaded'"
+        let claimed = laravel::db::query!(
+            crate::db::CENTRAL,
+            "UPDATE mcp_uploads SET status = 'used' WHERE id = {id} AND status = 'uploaded'"
         )
         .update()
         .await
@@ -561,7 +571,6 @@ impl Files {
                 ))
             })?;
         let _ = disk.delete(&path).await;
-        let _ = at;
         Ok((bytes.to_vec(), filename, mime))
     }
 
