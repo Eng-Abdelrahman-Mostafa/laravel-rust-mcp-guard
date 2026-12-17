@@ -6,6 +6,12 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `mcp::spatie_permission` (feature `permission`): the exact `spatie-laravel-permission` the gate
+  is built with, so an application registers its provider and roles with matching types. The
+  README now says that `.spatie(..)` needs spatie's provider and tables.
+
 ### Changed
 
 - The test suite runs on MySQL too: the cross-backend flow covers SQLite, PostgreSQL and MySQL

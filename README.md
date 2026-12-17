@@ -441,6 +441,29 @@ McpServiceProvider::<User>::new().gate(Arc::new(mcp::SpatieGate::<Role>::new("we
 each permission, through roles or directly, at call time. Revoking a role or permission takes
 effect on the next call, for every token the user has.
 
+The gate reads the permission registrar from the container, so register spatie's provider too and
+create its tables (in each tenant's migrations when users live in tenant databases). The crate
+re-exports the exact `spatie-laravel-permission` it is built with as `mcp::spatie_permission`, so
+the types always match:
+
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken> }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+use mcp::spatie_permission::{self, Role};
+
+# fn demo() {
+laravel::Application::configure().with_providers(|providers| {
+    providers.add(spatie_permission::service_provider::<User, Role>());
+    providers.add(mcp::McpServiceProvider::<User>::new().spatie("web"));
+});
+# }
+// In a migration: spatie_permission::migrate(tx).await
+# fn main() {}
+```
+
+Without spatie's provider every permission check fails, so every tool that requires a permission
+is refused.
+
 ## Dangerous actions and approvals
 
 A call needs approval when the tool is marked `dangerous`, its hints say it's destructive

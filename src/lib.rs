@@ -81,6 +81,11 @@ pub use provider::McpServiceProvider;
 pub use resource::Resource;
 pub use server::{ApprovalMode, ApprovalPolicy, Server};
 pub use service::Mcp;
+/// The `spatie-laravel-permission` version [`SpatieGate`] is built against (`permission`
+/// feature), so the application registers its provider and creates roles with the same types:
+/// `mcp::spatie_permission::service_provider::<User, mcp::spatie_permission::Role>()`.
+#[cfg(feature = "permission")]
+pub use spatie_permission;
 pub use tool::{Access, ApprovalRule, Category, IntoToolResult, Json, Tool};
 
 /// Items the `#[mcp::tool]` macro expands to. Not a stable API.
