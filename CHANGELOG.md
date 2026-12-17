@@ -6,6 +6,29 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+### Changed
+
+- **Requires `laravel-rust` 0.4** (was 0.3). With the optional features it needs
+  `spatie-laravel-permission` 0.1.6 (was 0.1.5) and `laravel-rust-tenants` 0.5 (was 0.4). Cargo
+  can't build one application against two `laravel-rust` versions, so this is a breaking release:
+  applications that stay on `laravel-rust` 0.3 keep `laravel-rust-mcp-guard` 0.1. The crate's own
+  API, tables and `laravel-rust-mcp-guard-macros` (0.1.0) are unchanged.
+- The `permission` feature no longer needs a `cargo update --precise` step: a new lockfile resolves
+  `spatie-laravel-permission` and `spatie-laravel-package-tools` to `laravel-rust` 0.4.
+
+### Upgrading from 0.1
+
+1. In `Cargo.toml`, set `laravel-rust = "0.4"` and
+   `mcp = { package = "laravel-rust-mcp-guard", version = "0.2", ... }` (and
+   `laravel-rust-tenants = "0.5"` if you name it directly).
+2. With the `permission` feature, run `cargo update spatie-laravel-permission
+   spatie-laravel-package-tools` once. Without it, the spatie crates can stay locked to
+   `laravel-rust` 0.3 and the build fails with two copies of the framework.
+3. Work through the [Laravel Rust 0.4 upgrade guide](https://github.com/laravel/rust-framework/blob/v0.4.0/docs/upgrade.md#v0-4-0)
+   for your own code. No migration is needed for this crate's tables.
+
 ## [0.1.3] - 2026-12-17
 
 ### Added

@@ -87,17 +87,14 @@ layer yourself; pick this one when you want that layer ready-made.
 
 ```toml
 [dependencies]
-laravel-rust = "0.3"
-laravel-rust-mcp-guard = "0.1"
+laravel-rust = "0.4"
+laravel-rust-mcp-guard = "0.2"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 ```
 
 The library is named `mcp`, so code writes `mcp::...` and `#[mcp::tool]` with the line above.
-To make the dependency key match, rename it: `mcp = { package = "laravel-rust-mcp-guard", version = "0.1" }`.
-
-Using the `permission` feature? See [the `permission` feature](#the-permission-feature) for a
-one-time `cargo update` that keeps a single copy of the framework.
+To make the dependency key match, rename it: `mcp = { package = "laravel-rust-mcp-guard", version = "0.2" }`.
 
 Features:
 
@@ -106,8 +103,8 @@ Features:
 | `postgres` | yes | PostgreSQL support in the framework |
 | `mysql` | | MySQL support |
 | `sqlite` | | SQLite support |
-| `permission` | | `SpatieGate`: permissions from `spatie-laravel-permission` 0.1.5 |
-| `tenancy` | | Tenant-aware servers with `laravel-rust-tenants` 0.4 |
+| `permission` | | `SpatieGate`: permissions from `spatie-laravel-permission` 0.1.6 |
+| `tenancy` | | Tenant-aware servers with `laravel-rust-tenants` 0.5 |
 
 The package's migrations are registered by the provider and run with the application's own
 (`cargo run -- migrate`).
@@ -410,19 +407,14 @@ Clients that support MCP authorization connect without a token being pasted:
 ## The `permission` feature
 
 ```toml
-laravel-rust-mcp-guard = { version = "0.1", features = ["permission"] }
+laravel-rust-mcp-guard = { version = "0.2", features = ["permission"] }
 ```
 
-With the `permission` feature, run this once after adding the dependency:
-
-```sh
-cargo update -p laravel-rust@0.4.0 --precise 0.3.0
-```
-
-`spatie-laravel-permission` accepts any `laravel-rust` from 0.3 to 1.0, so in a new application
-cargo also resolves a second copy of the framework (0.4) next to the 0.3 this crate uses, and that
-copy doesn't compile without a database driver. The command collapses them into one; it's only
-needed until the lockfile has a single `laravel-rust`.
+`spatie-laravel-permission` accepts any `laravel-rust` from 0.3 to 1.0. A new application resolves
+it to the same `laravel-rust` 0.4 this crate uses, with no extra steps. An application upgrading
+from 0.1 may still have `spatie-laravel-permission` locked to `laravel-rust` 0.3; run
+`cargo update spatie-laravel-permission spatie-laravel-package-tools` once so the lockfile has a
+single `laravel-rust`.
 
 ```rust,no_run
 # #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
@@ -683,7 +675,7 @@ All in the `web` group with the session user. A user sees their own; a user with
 ## Tenancy and scopes
 
 ```toml
-laravel-rust-mcp-guard = { version = "0.1", features = ["tenancy"] }
+laravel-rust-mcp-guard = { version = "0.2", features = ["tenancy"] }
 ```
 
 The package works for the central application, for tenants, or both at once. Every row carries
