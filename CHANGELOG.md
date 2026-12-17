@@ -6,10 +6,48 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-17
+
+### Added
+
+- `mcp::scope::Scope` (`Current`, `Central`, `Tenant(id)`) with `Scope::run`, and `mcp::Owner`.
+  `mcp::Scope` at the crate root is unchanged: it is still a token's capability scope.
+- `MCP_STORAGE=central|scoped` (`McpConfig::storage`, `mcp::Storage`). `scoped` keeps a tenant's
+  rows in its own database under database-per-tenant isolation; `central` (default) is the
+  existing behaviour.
+- `mcp::migrations::{all, central, tenant, settings_table}`.
+- `Server::scope(..)`: a server for the central application, the current owner, or one tenant.
+  `tenant_only()` and `central_only()` keep working.
+- Per-owner settings: `McpServiceProvider::settings(provider)`, `McpSettings::resolve(&scope)`,
+  and the providers in `mcp::overrides` (`StaticSettings`, `EnvSettings`, `TenantDataSettings`,
+  `DatabaseSettings` for a `spatie/laravel-settings` table, `CachedSettings`). Owners may override
+  the approval lifetime, who decides others' approvals, rate limits, token and OAuth lifetimes and
+  retention, and add approval rules (`approval_always`, `approval_never`). Requests use their
+  owner's values.
+- `TokenStore::list_in(&scope, ..)` and `TokenStore::revoke_in(&scope, ..)` for platform consoles.
+- `mcp:prune --scope central|tenant:<id>|all`; `commands::prune_owner`, `commands::prune_all`,
+  `commands::owners`. Each owner is pruned with its own retention, and a failing owner no longer
+  stops the others.
+
+### Fixed
+
+- The package's tables now follow the `Tenancy` service's central connection, so a name set with
+  `TenancyBuilder::central_connection(..)` is honoured (only `TENANCY_CENTRAL_CONNECTION` was).
+
 ### Changed
 
 - The README says what happens when spatie's provider isn't registered: permission checks return
   an error (fail closed), not a refusal.
+
+### Upgrading
+
+- Nothing changes unless you opt in: storage stays `central`, and no per-owner settings are read
+  until you call `.settings(..)`.
+- Switching an existing installation to `MCP_STORAGE=scoped` with a database per tenant doesn't
+  move rows: add `mcp::migrations::tenant()` to the tenant migrations and run them; tenants'
+  existing tokens, audit rows and approvals stay in the central database (unused), so users
+  reconnect once.
+- `mcp:prune` now prunes every owner with its own retention; pass `--scope` to prune one.
 
 ## [0.1.2] - 2026-12-17
 
@@ -83,6 +121,7 @@ All notable changes to this crate are documented here. The format follows
 - `mcp:prune` with `--days` and `--dry-run`.
 - Example application `examples/blog`.
 
+[0.1.3]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.3
 [0.1.2]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.2
 [0.1.1]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.0
