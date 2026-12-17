@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-mcp-guard"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.99"
 description = "MCP server for Laravel Rust apps: tools from your handlers, OAuth 2.1, permission-bound tokens, in-app approval of dangerous actions, safe file transfer and an audit log."
