@@ -440,7 +440,25 @@ pub fn table_gate() -> Arc<dyn mcp::PermissionGate> {
 
 /// The application builder on `backend` with `provider`.
 pub fn builder_with(backend: Backend, provider: McpServiceProvider<Account>) -> ApplicationBuilder {
+    builder_inner(backend, provider, false)
+}
+
+/// The application builder with `laravel-rust-tenants` registered too.
+#[cfg(feature = "tenancy")]
+pub fn tenancy_builder(
+    backend: Backend,
+    provider: McpServiceProvider<Account>,
+) -> ApplicationBuilder {
+    builder_inner(backend, provider, true)
+}
+
+fn builder_inner(
+    backend: Backend,
+    provider: McpServiceProvider<Account>,
+    tenancy: bool,
+) -> ApplicationBuilder {
     let provider = std::sync::Mutex::new(Some(provider));
+    let _ = tenancy;
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DB_CONNECTION", backend.connection())
@@ -452,6 +470,15 @@ pub fn builder_with(backend: Backend, provider: McpServiceProvider<Account>) -> 
         .with_providers(move |providers| {
             if let Some(provider) = provider.lock().unwrap().take() {
                 providers.add(provider);
+            }
+            #[cfg(feature = "permission")]
+            providers.add(spatie_permission::service_provider::<
+                Account,
+                spatie_permission::Role,
+            >());
+            #[cfg(feature = "tenancy")]
+            if tenancy {
+                providers.add(tenancy::TenancyServiceProvider::new());
             }
         })
         .with_auth(|auth, _| {
