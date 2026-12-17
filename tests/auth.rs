@@ -183,7 +183,9 @@ async fn a_limited_scope_narrows_but_never_widens() {
 
 #[laravel::test]
 async fn refusals_are_audited_without_secrets() {
-    let app = app();
+    let app = builder_with(Backend::Sqlite, provider())
+        .with_env("MCP_REDACT_KEYS", "Nickname")
+        .create();
     let token = app
         .scope(async || common::token(&account("ada@example.com").await).await)
         .await;
@@ -198,7 +200,7 @@ async fn refusals_are_audited_without_secrets() {
         &app,
         &token,
         "echo",
-        json!({ "text": "fine", "api_key": "sk_live_123" }),
+        json!({ "text": "fine", "api_key": "sk_live_123", "nickname": "Shadow" }),
     )
     .await;
     let rows = app
@@ -225,6 +227,7 @@ async fn refusals_are_audited_without_secrets() {
     let ok = rows.iter().find(|row| row.0 == "echo").unwrap();
     assert_eq!(ok.1, "ok");
     assert!(!ok.2.contains("sk_live_123"));
+    assert!(!ok.2.contains("Shadow"), "configured keys are redacted too");
     assert!(ok.2.contains("fine"));
     assert_eq!(ok.3.as_deref(), Some("ada"));
 }

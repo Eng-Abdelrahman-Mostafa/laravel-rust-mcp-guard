@@ -62,6 +62,7 @@ pub trait McpUser: Authenticatable {
 
 /// A user loaded for a request, without its type.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct LoadedUser {
     /// The id.
     pub id: String,

@@ -425,7 +425,7 @@ async fn the_token_endpoint_rejects_unknown_grants() {
     assert_eq!(body["error"], "unsupported_grant_type");
     let preflight = app
         .request(laravel::http::Method::OPTIONS, "/mcp/oauth/token")
-        .header("origin", "https://claude.example")
+        .header("origin", "https://client.example")
         .await;
     preflight.assert_status(204);
 }

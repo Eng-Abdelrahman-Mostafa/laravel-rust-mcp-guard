@@ -102,18 +102,18 @@ impl Backend {
     /// SQLite, and PostgreSQL when it is reachable.
     pub fn available() -> Vec<Backend> {
         let mut backends = vec![Backend::Sqlite];
-        if cfg!(feature = "postgres")
-            && env("MCP_TEST_SKIP_POSTGRES").is_none()
-            && psql("postgres", "SELECT 1")
-        {
+        // Without the `postgres` feature there is no driver to test, so strict mode has nothing to
+        // insist on; with it, an unreachable server fails a strict run.
+        let wanted = cfg!(feature = "postgres") && env("MCP_TEST_SKIP_POSTGRES").is_none();
+        if wanted && psql("postgres", "SELECT 1") {
             let _ = psql("postgres", "CREATE DATABASE laravel_rust_mcp_test");
             backends.push(Backend::Postgres);
         } else {
             assert!(
-                !strict(),
+                !(wanted && strict()),
                 "MCP_TEST_STRICT is set, but PostgreSQL isn't available"
             );
-            eprintln!("PostgreSQL isn't available; running on SQLite only");
+            eprintln!("PostgreSQL isn't tested; running on SQLite only");
         }
         backends
     }

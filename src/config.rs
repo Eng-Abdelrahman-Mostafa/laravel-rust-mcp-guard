@@ -162,6 +162,14 @@ impl McpConfig {
         config.approval_url = env.get("MCP_APPROVAL_URL");
         set(env, "MCP_ROUTE_PREFIX", &mut config.route_prefix);
         config.disk = env.get("MCP_DISK");
+        if let Some(keys) = env.get::<String>("MCP_REDACT_KEYS") {
+            for key in split_list(&keys) {
+                let key = key.to_ascii_lowercase();
+                if !config.redact_keys.contains(&key) {
+                    config.redact_keys.push(key);
+                }
+            }
+        }
         config
     }
 

@@ -106,6 +106,7 @@ fn is_public_v4(v4: Ipv4Addr) -> bool {
 
 /// A fetched file.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Fetched {
     /// The bytes.
     pub bytes: Vec<u8>,

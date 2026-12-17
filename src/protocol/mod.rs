@@ -142,6 +142,7 @@ impl RpcError {
 
 /// One parsed JSON-RPC message from the client.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Incoming {
     /// A request, which gets a response.
     Request {

@@ -37,6 +37,7 @@ pub use fetch::FetchPolicy;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum FileInput {
     /// The content, base64 encoded (a `data:` URL works too). For small files.
     Base64 {

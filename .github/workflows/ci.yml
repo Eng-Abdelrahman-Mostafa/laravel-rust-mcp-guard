@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features --features sqlite -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features --features mysql -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features --features sqlite,permission -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features --features sqlite,tenancy -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # tests/postgres.rs runs the whole flow on SQLite and PostgreSQL; strict mode fails instead
+      # of skipping when PostgreSQL isn't reachable.
+      MCP_TEST_STRICT: "1"
+      MCP_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: cargo test --all-features
+      - run: cargo test --no-default-features --features sqlite
+      - run: cargo build --example blog --no-default-features --features sqlite
