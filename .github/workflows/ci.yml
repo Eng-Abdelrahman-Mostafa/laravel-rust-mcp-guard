@@ -49,11 +49,24 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
-      # tests/postgres.rs runs the whole flow on SQLite and PostgreSQL; strict mode fails instead
-      # of skipping when PostgreSQL isn't reachable.
+      # tests/postgres.rs runs the whole flow on SQLite, PostgreSQL and MySQL; strict mode fails
+      # instead of skipping a backend that isn't reachable. MCP_TEST_BACKEND runs every other
+      # test on the named database instead of SQLite.
       MCP_TEST_STRICT: "1"
       MCP_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432
+      MCP_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306
       PGPASSWORD: postgres
     steps:
       - uses: actions/checkout@v4
@@ -61,5 +74,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - run: cargo test --all-features
+      - run: cargo test --all-features --tests
+        env:
+          MCP_TEST_BACKEND: postgres
+      - run: cargo test --all-features --tests
+        env:
+          MCP_TEST_BACKEND: mysql
+      - run: cargo test --no-default-features --features mysql --tests
+        env:
+          MCP_TEST_BACKEND: mysql
       - run: cargo test --no-default-features --features sqlite
       - run: cargo build --example blog --no-default-features --features sqlite
