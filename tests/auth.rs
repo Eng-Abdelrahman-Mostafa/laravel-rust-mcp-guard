@@ -27,6 +27,7 @@ async fn requests_without_a_valid_token_get_a_challenge() {
         "www-authenticate",
         "/.well-known/oauth-protected-resource/mcp\"",
     );
+    missing.assert_header_contains("www-authenticate", "scope=\"mcp\"");
 
     let invalid = rpc(&app, "mcp_not-a-real-token", "tools/list", json!({})).await;
     invalid.assert_status(401);

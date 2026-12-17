@@ -6,7 +6,8 @@
 //!
 //! ```ignore
 //! use mcp::notify::{Inbox, InboxMessage, InboxRoute};
-//! use laravel::notification::{self, Receives};
+//! use laravel::notification;
+//! use laravel::notification::Receives;
 //!
 //! impl Receives<Inbox> for User {
 //!     fn route(&self) -> Option<InboxRoute> {

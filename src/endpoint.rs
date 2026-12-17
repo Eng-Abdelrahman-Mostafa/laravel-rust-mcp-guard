@@ -79,9 +79,11 @@ fn unauthorized(request: &Request, server: &ServerRuntime, failure: AuthFailure)
         server.path
     );
     let challenge = match failure {
-        AuthFailure::Missing => format!("Bearer resource_metadata=\"{metadata}\""),
+        AuthFailure::Missing => {
+            format!("Bearer resource_metadata=\"{metadata}\", scope=\"mcp\"")
+        }
         AuthFailure::Invalid => format!(
-            "Bearer error=\"invalid_token\", error_description=\"The token is invalid, expired or revoked\", resource_metadata=\"{metadata}\""
+            "Bearer error=\"invalid_token\", error_description=\"The token is invalid, expired or revoked\", resource_metadata=\"{metadata}\", scope=\"mcp\""
         ),
     };
     Json(protocol::error_response(

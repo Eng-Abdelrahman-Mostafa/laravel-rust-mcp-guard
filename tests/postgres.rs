@@ -232,9 +232,20 @@ async fn run(backend: Backend) {
                 .update()
                 .await
                 .unwrap();
-            mcp::commands::prune(1, None, false).await.unwrap()
+            // A registered client nobody has used for a long time, with no token left.
+            let old = mcp::db::now() - 10 * 86_400;
+            laravel::db::query!("INSERT INTO mcp_oauth_clients (tenant_id, client_id, client_name, redirect_uris, kind, created_at) VALUES ('', 'stale-client', 'Stale', '[]', 'dcr', {old})")
+                .insert()
+                .await
+                .unwrap();
+            // The dry run counts exactly what the real run then deletes.
+            let counted = mcp::commands::prune(1, None, true).await.unwrap();
+            let pruned = mcp::commands::prune(1, None, false).await.unwrap();
+            assert_eq!(counted, pruned, "{backend:?}");
+            pruned
         })
         .await;
+    assert_eq!(pruned.clients, 1, "{backend:?}: {pruned:?}");
     assert!(pruned.tool_calls >= 4, "{backend:?}: {pruned:?}");
     assert!(pruned.notifications >= 2, "{backend:?}: {pruned:?}");
     assert!(pruned.approvals >= 2, "{backend:?}: {pruned:?}");

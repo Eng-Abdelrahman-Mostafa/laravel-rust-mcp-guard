@@ -172,7 +172,7 @@ descriptions. `Server::discover()` collects every tool the macro registered for 
 | `name = "..."` | Tool name (default: the function name) |
 | `server = "..."` | Register with this server (default: `"default"`) |
 | `title = "..."` | Display title |
-| `group = "..."` | Group, for scopes and `list_available_tools` (default: the name's first word) |
+| `group = "..."` | Group, for scopes and `list_available_tools` (default: `general`) |
 | `permission = "..."` / `permissions = [...]` | Required permissions, all of them |
 | `read_only` / `writes` | Access level (default: derived from the name: `get_`, `list_`, `search_`... read) |
 | `category = "..."` / `categories = [...]` | `destructive`, `money`, `bulk`, `messaging`, `access`, `external` |
@@ -307,7 +307,7 @@ Without the `permission` feature, give any gate:
 ```
 
 Without a gate, a tool that requires a permission is refused. Expired, revoked and other-tenant
-tokens get 401 with `WWW-Authenticate: Bearer resource_metadata="..."`.
+tokens get 401 with `WWW-Authenticate: Bearer resource_metadata="...", scope="mcp"`.
 
 ## OAuth 2.1
 
@@ -398,7 +398,8 @@ Approvals land in the `mcp_notifications` table that `GET /mcp/notifications` re
 with the `Inbox` channel:
 
 ```rust
-use laravel::notification::{self, Receives, notification};
+use laravel::notification;
+use laravel::notification::Receives;
 use mcp::notify::{Inbox, InboxMessage, InboxRoute};
 
 impl Receives<Inbox> for User {
@@ -612,7 +613,7 @@ cargo run -- mcp:prune --days 30      # keep 30 days (at least 1)
 
 | PHP (Laravel MCP package) | laravel-rust-mcp |
 | --- | --- |
-| `Mcp::web('/mcp', AppServer::class)` in `routes/ai.php` | `McpServiceProvider::<User>::new().server(Server::new("default").discover())` |
+| `Mcp::web('/mcp', AppServer::class)` in the routes file | `McpServiceProvider::<User>::new().server(Server::new("default").discover())` |
 | `class CreatePost extends Tool` with `handle(Request $request)` | `#[mcp::tool] async fn create_post(ctx: ToolContext, args: NewPost)` |
 | `schema(JsonSchema $schema)` | the argument struct's `JsonSchema` derive |
 | `#[IsReadOnly]`, `#[IsDestructive]`, `#[IsIdempotent]` | `read_only`, `destructive`, `idempotent` |

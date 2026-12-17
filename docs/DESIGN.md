@@ -169,8 +169,9 @@ port of `ArgumentRedactor` [L2]. Errors become `ToolError::Internal` with a refe
 reference and a safe message are stored or returned [L3]. The size cap measures the serialized
 result and replaces it with a tool error [L4].
 
-Rate limits use `laravel::rate_limit::attempt` with keys `mcp:call:{token}` and
-`mcp:call:{token}:{tool}`; the meta tools count their inner call [L5].
+Rate limits use `laravel::rate_limit::attempt` with keys `mcp:token:{tenant}:{token}` and
+`mcp:tool:{tenant}:{token}:{tool}`, and a per-IP key for requests without a valid token; the meta
+tools count their inner call [L5].
 
 Every table has a `tenant_id` column that is `''` in central context (and always without the
 `tenancy` feature); `tenant::current()` reads `tenancy::current_id()` and every query adds
