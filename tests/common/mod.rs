@@ -1,8 +1,9 @@
 //! A test application with an MCP server, accounts, a permission table and a set of tools.
 //!
 //! Tests run on SQLite. When PostgreSQL is reachable (`MCP_TEST_POSTGRES_URL`, or the local server
-//! as the current user) the backend tests run on it too; `MCP_TEST_STRICT=1` turns a skipped
-//! backend into a failure.
+//! as the current user) the backend tests run on it too, and on MySQL when the `mysql` feature is
+//! built and `MCP_TEST_MYSQL_URL` (`mysql://user:password@host:3306`) is set; `MCP_TEST_STRICT=1`
+//! turns a skipped backend into a failure.
 
 #![allow(dead_code)]
 
@@ -78,6 +79,7 @@ fn strict() -> bool {
 pub enum Backend {
     Sqlite,
     Postgres,
+    Mysql,
 }
 
 fn postgres_server() -> String {
@@ -113,15 +115,41 @@ impl Backend {
                 !(wanted && strict()),
                 "MCP_TEST_STRICT is set, but PostgreSQL isn't available"
             );
-            eprintln!("PostgreSQL isn't tested; running on SQLite only");
+            eprintln!("PostgreSQL isn't tested");
+        }
+        if cfg!(feature = "mysql") {
+            if env("MCP_TEST_MYSQL_URL").is_some() {
+                backends.push(Backend::Mysql);
+            } else {
+                assert!(
+                    !strict(),
+                    "MCP_TEST_STRICT is set, but MCP_TEST_MYSQL_URL isn't"
+                );
+                eprintln!("MCP_TEST_MYSQL_URL isn't set; MySQL isn't tested");
+            }
         }
         backends
+    }
+
+    /// The backend the single-backend tests run on: SQLite, or the one `MCP_TEST_BACKEND`
+    /// (`sqlite`, `postgres` or `mysql`) names, so the whole suite can be run on any database.
+    pub fn primary() -> Backend {
+        match env("MCP_TEST_BACKEND").as_deref() {
+            None | Some("sqlite") => Backend::Sqlite,
+            Some("postgres" | "pgsql") => {
+                let _ = psql("postgres", "CREATE DATABASE laravel_rust_mcp_guard_test");
+                Backend::Postgres
+            }
+            Some("mysql") => Backend::Mysql,
+            Some(other) => panic!("MCP_TEST_BACKEND={other} isn't sqlite, postgres or mysql"),
+        }
     }
 
     fn connection(self) -> &'static str {
         match self {
             Backend::Sqlite => "sqlite",
             Backend::Postgres => "pgsql",
+            Backend::Mysql => "mysql",
         }
     }
 
@@ -135,6 +163,13 @@ impl Backend {
             Backend::Postgres => format!(
                 "{}/laravel_rust_mcp_guard_test",
                 postgres_server().trim_end_matches('/')
+            ),
+            // The framework creates the database when it is missing.
+            Backend::Mysql => format!(
+                "{}/laravel_rust_mcp_guard_test",
+                env("MCP_TEST_MYSQL_URL")
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
             ),
         }
     }
@@ -459,6 +494,12 @@ fn builder_inner(
 ) -> ApplicationBuilder {
     let provider = std::sync::Mutex::new(Some(provider));
     let _ = tenancy;
+    // `Sqlite` stands for "the default backend" in single-backend tests.
+    let backend = if backend == Backend::Sqlite {
+        Backend::primary()
+    } else {
+        backend
+    };
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DB_CONNECTION", backend.connection())

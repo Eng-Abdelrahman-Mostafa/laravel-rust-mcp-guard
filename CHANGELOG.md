@@ -4,6 +4,27 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-17
+
+### Added
+
+- `mcp::spatie_permission` (feature `permission`): the exact `spatie-laravel-permission` the gate
+  is built with, so an application registers its provider and roles with matching types. The
+  README now says that `.spatie(..)` needs spatie's provider and tables.
+
+### Changed
+
+- The test suite runs on MySQL too: the cross-backend flow covers SQLite, PostgreSQL and MySQL
+  (`MCP_TEST_MYSQL_URL`), and `MCP_TEST_BACKEND=postgres|mysql` runs every other test on that
+  database instead of SQLite. CI runs the whole suite on all three, including the `permission`
+  and `tenancy` features.
+- Every Rust example in the README is compiled as a doctest. The notifier example no longer calls
+  helpers it never defined, and the attribute-macro example has bodies that compile.
+- The README explains the one-time `cargo update -p laravel-rust@0.4.0 --precise 0.3.0` a new
+  application needs with the `permission` feature: `spatie-laravel-permission` accepts any
+  `laravel-rust` below 1.0, so cargo otherwise also resolves the framework's 0.4 next to the 0.3
+  this crate uses, and the build fails.
+
 ## [0.1.1] - 2026-12-17
 
 ### Changed
@@ -55,5 +76,6 @@ All notable changes to this crate are documented here. The format follows
 - `mcp:prune` with `--days` and `--dry-run`.
 - Example application `examples/blog`.
 
+[0.1.2]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.2
 [0.1.1]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Eng-Abdelrahman-Mostafa/laravel-rust-mcp-guard/releases/tag/v0.1.0

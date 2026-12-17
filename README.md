@@ -95,6 +95,9 @@ serde = { version = "1", features = ["derive"] }
 The library is named `mcp`, so code writes `mcp::...` and `#[mcp::tool]` with the line above.
 To make the dependency key match, rename it: `mcp = { package = "laravel-rust-mcp-guard", version = "0.1" }`.
 
+Using the `permission` feature? See [the `permission` feature](#the-permission-feature) for a
+one-time `cargo update` that keeps a single copy of the framework.
+
 Features:
 
 | Feature | Default | What it adds |
@@ -112,7 +115,8 @@ The package's migrations are registered by the provider and run with the applica
 
 1. Let the user model log in to MCP:
 
-```rust
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
 impl mcp::McpUser for User {
     const MORPH: &'static str = "users"; // spatie's model_type
 
@@ -131,11 +135,12 @@ impl mcp::McpUser for User {
         !self.banned // tokens of a banned user stop working at once
     }
 }
+# fn main() {}
 ```
 
 2. Write tools:
 
-```rust
+```rust,no_run
 use mcp::{Json, ToolContext, ToolError, ToolResult};
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -154,11 +159,16 @@ async fn delete_post(args: PostId) -> ToolResult<String> {
     }
     Ok(format!("Deleted post {id}."))
 }
+# fn main() {}
 ```
 
 3. Add the provider:
 
-```rust
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+# use laravel::Application;
+# fn main() -> std::process::ExitCode {
 Application::configure()
     .with_providers(|providers| {
         providers.add(
@@ -169,6 +179,7 @@ Application::configure()
     })
     // ...
     .run()
+# }
 ```
 
 That's all. The application now serves MCP at `/mcp`. A user creates a token in the application
@@ -188,14 +199,18 @@ cargo run --example blog --no-default-features --features sqlite
 
 ### The attribute macro
 
-```rust
+```rust,no_run
+# use mcp::{ToolContext, ToolResult};
+# #[derive(serde::Serialize, schemars::JsonSchema)] struct PostList {}
+# #[derive(serde::Deserialize, schemars::JsonSchema)] struct Import {}
 /// List the newest posts.
 #[mcp::tool(group = "posts", permission = "posts.view", read_only)]
-async fn list_posts() -> ToolResult<mcp::Json<PostList>> { /* ... */ }
+async fn list_posts() -> ToolResult<mcp::Json<PostList>> { todo!() }
 
 /// Import posts from a CSV file.
 #[mcp::tool(group = "posts", permission = "posts.create", category = "bulk")]
-async fn import_posts(ctx: ToolContext, args: Import) -> ToolResult<String> { /* ... */ }
+async fn import_posts(ctx: ToolContext, args: Import) -> ToolResult<String> { todo!() }
+# fn main() {}
 ```
 
 The function may take a `ToolContext`, an argument struct (`Deserialize + JsonSchema`), both, or
@@ -222,7 +237,13 @@ descriptions. `Server::discover()` collects every tool the macro registered for 
 
 Expose an existing service without the macro:
 
-```rust
+```rust,no_run
+# use mcp::ToolContext;
+# #[derive(serde::Deserialize, schemars::JsonSchema)] struct RefundArgs { order_id: i64 }
+# #[derive(serde::Serialize, schemars::JsonSchema)] struct Refund {}
+# struct OrderService;
+# impl OrderService { async fn refund(_: i64, _: &str) -> laravel::Result<Refund> { Ok(Refund {}) } }
+# fn demo() -> mcp::Server {
 let refund = mcp::Tool::new("refund_order")
     .description("Refund an order in full.")
     .group("orders")
@@ -234,6 +255,8 @@ let refund = mcp::Tool::new("refund_order")
     });
 
 mcp::Server::new("default").tool(refund)
+# }
+# fn main() {}
 ```
 
 `handle_raw` takes the arguments as a `serde_json::Value` with an explicit `input_schema`.
@@ -256,8 +279,12 @@ Results larger than `MCP_MAX_RESULT_BYTES` become a tool error asking the model 
 
 ### The context
 
-```rust
+```rust,no_run
+# use mcp::{ToolContext, ToolResult};
+# struct User;
+# #[derive(serde::Deserialize, schemars::JsonSchema)] struct Args {}
 async fn export(ctx: ToolContext, args: Args) -> ToolResult<String> {
+#   let schema = serde_json::json!({ "type": "object" });
     ctx.user_id();                         // the caller
     ctx.user::<User>();                    // the loaded user
     ctx.can("reports.export").await?;      // a permission check
@@ -267,11 +294,16 @@ async fn export(ctx: ToolContext, args: Args) -> ToolResult<String> {
     if let Some(answer) = ctx.elicit("format", "Which format?", schema)? { /* ... */ }
     Ok("done".into())
 }
+# fn main() {}
 ```
 
 ## Resources and prompts
 
-```rust
+```rust,no_run
+# use std::collections::BTreeMap;
+# use mcp::ToolContext;
+# #[laravel::model::model(table = "posts")] struct Post { id: i64, body: String }
+# fn demo() {
 mcp::Resource::template("app://posts/{id}", "post")
     .description("A post.")
     .group("posts")
@@ -291,6 +323,8 @@ mcp::Prompt::new("summarize")
             "Summarize post {}", args["post"]
         ))]))
     });
+# }
+# fn main() {}
 ```
 
 Resources and prompts follow the same permission and scope rules as tools; the lists show only
@@ -298,10 +332,16 @@ what the caller may use.
 
 ## Servers
 
-```rust
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+# use mcp::{McpServiceProvider, Server};
+# fn demo(ticket_tool: mcp::Tool) -> McpServiceProvider<User> {
 McpServiceProvider::<User>::new()
     .server(Server::new("default").title("Shop").instructions("Call whoami first.").discover())
     .server(Server::new("support").path("/mcp/support").tool(ticket_tool))
+# }
+# fn main() {}
 ```
 
 - A server's tools are sorted once at boot; `tools/list` is paginated with a signed cursor.
@@ -334,11 +374,16 @@ same checks, so a client never sees what it can't call.
 
 Without the `permission` feature, give any gate:
 
-```rust
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+# fn demo() -> mcp::McpServiceProvider<User> { mcp::McpServiceProvider::<User>::new()
 .gate(mcp::gate_fn(|subject: mcp::PermissionSubject, permission: String| async move {
     let user = User::query().find(subject.id.parse::<i64>()?).await?;
     Ok(user.is_some_and(|user| user.is_admin || permission.starts_with("posts.")))
 }))
+# }
+# fn main() {}
 ```
 
 Without a gate, a tool that requires a permission is refused. Expired, revoked and other-tenant
@@ -367,15 +412,57 @@ Clients that support MCP authorization connect without a token being pasted:
 laravel-rust-mcp-guard = { version = "0.1", features = ["permission"] }
 ```
 
-```rust
-McpServiceProvider::<User>::new().spatie("web")
+With the `permission` feature, run this once after adding the dependency:
+
+```sh
+cargo update -p laravel-rust@0.4.0 --precise 0.3.0
+```
+
+`spatie-laravel-permission` accepts any `laravel-rust` from 0.3 to 1.0, so in a new application
+cargo also resolves a second copy of the framework (0.4) next to the 0.3 this crate uses, and that
+copy doesn't compile without a database driver. The command collapses them into one; it's only
+needed until the lockfile has a single `laravel-rust`.
+
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+# use std::sync::Arc;
+# use mcp::McpServiceProvider;
+# use spatie_permission::Role;
+# fn demo() -> McpServiceProvider<User> {
+McpServiceProvider::<User>::new().spatie("web");
 // or, with a team resolver or another role model:
 McpServiceProvider::<User>::new().gate(Arc::new(mcp::SpatieGate::<Role>::new("web")))
+# }
+# fn main() {}
 ```
 
 `SpatieGate` asks `spatie-laravel-permission` whether the user (by `McpUser::MORPH` and id) holds
 each permission, through roles or directly, at call time. Revoking a role or permission takes
 effect on the next call, for every token the user has.
+
+The gate reads the permission registrar from the container, so register spatie's provider too and
+create its tables (in each tenant's migrations when users live in tenant databases). The crate
+re-exports the exact `spatie-laravel-permission` it is built with as `mcp::spatie_permission`, so
+the types always match:
+
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken> }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+use mcp::spatie_permission::{self, Role};
+
+# fn demo() {
+laravel::Application::configure().with_providers(|providers| {
+    providers.add(spatie_permission::service_provider::<User, Role>());
+    providers.add(mcp::McpServiceProvider::<User>::new().spatie("web"));
+});
+# }
+// In a migration: spatie_permission::migrate(tx).await
+# fn main() {}
+```
+
+Without spatie's provider every permission check fails, so every tool that requires a permission
+is refused.
 
 ## Dangerous actions and approvals
 
@@ -383,11 +470,15 @@ A call needs approval when the tool is marked `dangerous`, its hints say it's de
 (`delete_`, `remove_`, `destroy_`... names, or `destructive`), or it's in one of the server's
 approval categories (by default `destructive`, `money`, `bulk`, `messaging`, `access`):
 
-```rust
+```rust,no_run
+# use mcp::{Category, Server};
+# fn demo() -> Server {
 Server::new("default")
     .approval_mode(mcp::ApprovalMode::Approval)        // the default
     .approval_categories([Category::Money, Category::Destructive])
     .approve_when(|tool, args| tool.name() == "transfer" && args["amount"].as_f64() > Some(1000.0))
+# }
+# fn main() {}
 ```
 
 What happens on such a call:
@@ -398,10 +489,17 @@ What happens on such a call:
 2. The user is told: a row in the in-app inbox (`GET /mcp/notifications`), a broadcast
    `mcp.approval.requested` on the private channel `mcp.approvals.{user_id}`, and your notifier:
 
-   ```rust
+   ```rust,no_run
+   # #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+   # impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+   # fn demo() -> mcp::McpServiceProvider<User> { mcp::McpServiceProvider::<User>::new()
    .notifier(mcp::notifier_fn(|approval: mcp::Approval, url: String| async move {
-       notification::to(&owner(&approval).await?).send(ApprovalNeeded { url }).await
+       // Mail, SMS, a push notification...
+       tracing::info!(approval = %approval.id, %url, "an action waits for approval");
+       Ok(())
    }))
+   # }
+   # fn main() {}
    ```
 
 3. The client is told, by what it supports: a task (`io.modelcontextprotocol/tasks`), a URL
@@ -432,7 +530,10 @@ Approvals land in the `mcp_notifications` table that `GET /mcp/notifications` re
 `POST /mcp/notifications/read` marks). Put the application's own notifications in the same inbox
 with the `Inbox` channel:
 
-```rust
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+# struct ReportReady { id: i64 }
 use laravel::notification;
 use laravel::notification::Receives;
 use mcp::notify::{Inbox, InboxMessage, InboxRoute};
@@ -451,7 +552,11 @@ impl ReportReady {
     }
 }
 
+# async fn demo(user: User) -> laravel::Result<()> {
 notification::to(&user).send(ReportReady { id: 7 }).await?;
+# Ok(())
+# }
+# fn main() {}
 ```
 
 ## Files
@@ -467,7 +572,10 @@ A `FileInput` argument accepts any of:
 { "upload_id": "0193..." }
 ```
 
-```rust
+```rust,no_run
+# use serde::Deserialize;
+# use schemars::JsonSchema;
+# use mcp::{ToolContext, ToolResult};
 #[derive(Deserialize, JsonSchema)]
 struct Avatar { file: mcp::FileInput }
 
@@ -478,6 +586,7 @@ async fn set_avatar(ctx: ToolContext, args: Avatar) -> ToolResult<String> {
     let path = ctx.files().store(&file, "avatars").await?;
     Ok(path)
 }
+# fn main() {}
 ```
 
 `receive` returns verified bytes:
@@ -491,13 +600,19 @@ async fn set_avatar(ctx: ToolContext, args: Avatar) -> ToolResult<String> {
   streamed body capped at the limit;
 - the scanner hook runs on every file:
 
-  ```rust
+  ```rust,no_run
+  # #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+  # impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+  # mod clamav { pub async fn scan(_: &[u8]) -> laravel::Result<Option<String>> { Ok(None) } }
+  # fn demo() -> mcp::McpServiceProvider<User> { mcp::McpServiceProvider::<User>::new()
   .scanner(mcp::scanner_fn(|file: mcp::ReceivedFile| async move {
       clamav::scan(&file.bytes).await.map(|found| match found {
           Some(name) => mcp::ScanVerdict::Infected(name),
           None => mcp::ScanVerdict::Clean,
       })
   }))
+  # }
+  # fn main() {}
   ```
 
 Large files skip the model's context: the built-in `request_upload` tool returns a short-lived
@@ -507,13 +622,16 @@ and tenant, used once, and expires.
 
 ### Sending
 
-```rust
+```rust,no_run
+# use mcp::{ToolContext, ToolResult};
 #[mcp::tool(group = "posts", read_only)]
 async fn export_posts(ctx: ToolContext) -> ToolResult<mcp::FileOutput> {
+#   let csv = String::from("id,title\n");
     let path = format!("{}exports/posts.csv", mcp::tenant::storage_prefix());
     laravel::storage::default_disk()?.put(&path, csv.into_bytes()).await?;
     ctx.files().inline_or_link(&path, Some("posts.csv")).await
 }
+# fn main() {}
 ```
 
 Files under `MCP_INLINE_MAX_BYTES` come back inline (text or image content); larger ones as a
@@ -566,13 +684,19 @@ All in the `web` group with the session user. A user sees their own; a user with
 laravel-rust-mcp-guard = { version = "0.1", features = ["tenancy"] }
 ```
 
-```rust
+```rust,no_run
+# #[laravel::model::model(table = "users")] #[derive(laravel::auth::Authenticatable)] struct User { id: i64, name: String, #[serde(skip)] password: laravel::hash::PasswordHash, #[serde(skip)] remember_token: Option<laravel::auth::RememberToken>, banned: bool, is_admin: bool }
+# impl mcp::McpUser for User { const MORPH: &'static str = "users"; async fn find_for_mcp(_: &str) -> laravel::Result<Option<Self>> { Ok(None) } fn mcp_name(&self) -> String { self.name.clone() } }
+# use mcp::{McpServiceProvider, Server};
+# fn demo() -> McpServiceProvider<User> {
 use tenancy::middleware::InitializeTenancy;
 
 McpServiceProvider::<User>::new()
     .server(Server::new("default").discover())
     .middleware(InitializeTenancy::new().universal())         // the endpoint, OAuth, files
     .console_middleware(InitializeTenancy::new().universal()) // approvals, tokens, admin
+# }
+# fn main() {}
 ```
 
 - Every row carries the tenant id (`''` in central context) and every query is scoped to the
