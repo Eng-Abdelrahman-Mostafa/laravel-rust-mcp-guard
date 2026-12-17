@@ -89,3 +89,8 @@ pub mod __private {
     pub use crate::tool::ToolRegistration;
     pub use inventory;
 }
+
+/// The README's examples, compiled as doctests (they use every optional feature).
+#[cfg(all(doctest, feature = "permission", feature = "tenancy"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
