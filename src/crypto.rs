@@ -33,6 +33,16 @@ pub fn random_token(bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(buffer)
 }
 
+/// A short id people can read out and search for: `len` characters from an alphabet without
+/// look-alikes or punctuation.
+#[must_use]
+pub fn reference_id(len: usize) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    (0..len)
+        .map(|_| char::from(ALPHABET[rand::random_range(0..ALPHABET.len())]))
+        .collect()
+}
+
 /// base64url without padding.
 #[must_use]
 pub fn b64(data: &[u8]) -> String {

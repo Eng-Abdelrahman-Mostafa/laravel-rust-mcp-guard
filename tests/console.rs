@@ -145,6 +145,34 @@ async fn the_admin_api_shows_activity_connections_and_a_summary() {
         .acting_as(&admin)
         .await;
     assert_eq!(by_user.json()["meta"]["total"], 0);
+    let total = |path: &'static str| {
+        let app = &app;
+        let admin = &admin;
+        async move {
+            let response = app.get(path).acting_as(admin).await;
+            response.assert_status(200);
+            response.json()["meta"]["total"].clone()
+        }
+    };
+    assert_eq!(total("/mcp/admin/activity?problems=1").await, 2);
+    assert_eq!(
+        total("/mcp/admin/activity?from=2000-01-01&to=2999-12-31").await,
+        4
+    );
+    assert_eq!(total("/mcp/admin/activity?to=2000-01-01").await, 0);
+    assert_eq!(total("/mcp/admin/activity?from=2999-01-01").await, 0);
+    for bad in [
+        "/mcp/admin/activity?status=bogus",
+        "/mcp/admin/activity?token_id=abc",
+        "/mcp/admin/activity?per_page=0",
+        "/mcp/admin/activity?from=yesterday",
+        "/mcp/admin/activity?from=2026-02-01&to=2026-01-01",
+        "/mcp/admin/activity?problems=maybe",
+        "/mcp/admin/connections?page=-1",
+        "/mcp/admin/summary?days=1000",
+    ] {
+        app.get(bad).acting_as(&admin).await.assert_status(422);
+    }
 
     let connections = app
         .get("/mcp/admin/connections?active=1")
@@ -155,6 +183,10 @@ async fn the_admin_api_shows_activity_connections_and_a_summary() {
     assert_eq!(connection["client_name"], "test-client");
     assert_eq!(connection["user_id"], ada.id.to_string());
     assert_eq!(connection["protocol_version"], MODERN);
+    assert_eq!(connections.json()["meta"]["total"], 1);
+    assert_eq!(total("/mcp/admin/connections?client=TEST").await, 1);
+    assert_eq!(total("/mcp/admin/connections?client=other").await, 0);
+    assert_eq!(total("/mcp/admin/connections?token_id=999999").await, 0);
 
     let summary = app.get("/mcp/admin/summary?days=7").acting_as(&admin).await;
     summary.assert_status(200);

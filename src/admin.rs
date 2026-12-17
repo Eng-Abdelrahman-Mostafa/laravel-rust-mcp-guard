@@ -10,8 +10,8 @@
 //! | POST | `/mcp/tokens` | Issue a token; the only response that contains it |
 //! | DELETE | `/mcp/tokens/{id}` | Revoke |
 //! | GET | `/mcp/catalogue` | Groups and permissions for the scope picker |
-//! | GET | `/mcp/admin/connections` | Connections (`?active=1` for the last minutes) |
-//! | GET | `/mcp/admin/activity` | The audit log, filtered and paged |
+//! | GET | `/mcp/admin/connections` | Connections: `active`, `token_id`, `client`, paged |
+//! | GET | `/mcp/admin/activity` | The audit log: `status`, `tool`, `token_id`, `user_id`, `problems`, `from`, `to`, `search`, paged |
 //! | GET | `/mcp/admin/activity/{id}` | One audit row |
 //! | GET | `/mcp/admin/summary?days=7` | Totals, statuses, top tools and users, calls per day |
 
@@ -249,21 +249,111 @@ pub async fn catalogue<U: McpUser>(
     })))
 }
 
-fn page_params(query: &std::collections::HashMap<String, String>) -> (i64, i64) {
-    let per_page = query
-        .get("per_page")
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(50)
-        .clamp(1, 200);
-    let page = query
-        .get("page")
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(1)
-        .max(1);
-    (page, per_page)
+/// The statuses an audit row can have.
+pub const STATUSES: &[&str] = &[
+    "ok",
+    "error",
+    "denied",
+    "invalid",
+    "rate_limited",
+    "needs_confirmation",
+    "input_required",
+    "pending_approval",
+    "approval_result",
+    "rejected",
+    "expired",
+];
+
+/// Statuses that aren't problems: a successful call, or one still waiting on the user.
+const FINE: &[&str] = &[
+    "ok",
+    "pending_approval",
+    "approval_result",
+    "input_required",
+];
+
+fn invalid(message: impl Into<String>) -> laravel::Error {
+    laravel::abort_with(422, message.into())
 }
 
-/// `GET /mcp/admin/connections`.
+fn whole_number(
+    query: &std::collections::HashMap<String, String>,
+    key: &str,
+    default: i64,
+    range: std::ops::RangeInclusive<i64>,
+) -> laravel::Result<i64> {
+    match query.get(key).map(|value| value.trim()) {
+        None | Some("") => Ok(default),
+        Some(value) => value
+            .parse::<i64>()
+            .ok()
+            .filter(|value| range.contains(value))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{key} must be a whole number from {} to {}.",
+                    range.start(),
+                    range.end()
+                ))
+            }),
+    }
+}
+
+fn page_params(query: &std::collections::HashMap<String, String>) -> laravel::Result<(i64, i64)> {
+    let per_page = whole_number(query, "per_page", 50, 1..=200)?;
+    let page = whole_number(query, "page", 1, 1..=1_000_000)?;
+    Ok((page, per_page))
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month_index = (month + 9) % 12;
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// A `from`/`to` filter: `YYYY-MM-DD` (UTC; `to` includes the whole day) or epoch seconds.
+fn date_bound(
+    query: &std::collections::HashMap<String, String>,
+    key: &str,
+    end_of_day: bool,
+) -> laravel::Result<Option<i64>> {
+    let Some(value) = query
+        .get(key)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    if let Ok(seconds) = value.parse::<i64>() {
+        return Ok(Some(seconds));
+    }
+    let parts: Vec<&str> = value.split('-').collect();
+    let parsed = match parts.as_slice() {
+        [year, month, day] if year.len() == 4 && month.len() == 2 && day.len() == 2 => {
+            match (
+                year.parse::<i64>(),
+                month.parse::<i64>(),
+                day.parse::<i64>(),
+            ) {
+                (Ok(year), Ok(month), Ok(day))
+                    if (1..=12).contains(&month) && (1..=31).contains(&day) =>
+                {
+                    Some(days_from_civil(year, month, day) * 86_400)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let start = parsed.ok_or_else(|| invalid(format!("{key} must be a date (YYYY-MM-DD).")))?;
+    Ok(Some(if end_of_day { start + 86_399 } else { start }))
+}
+
+/// `GET /mcp/admin/connections`: `active`, `token_id`, `client`, `page`, `per_page`.
 pub async fn connections<U: McpUser>(
     Authenticated(user): Authenticated<U>,
     request: Request,
@@ -272,6 +362,8 @@ pub async fn connections<U: McpUser>(
     let everyone = manages(&service, &user).await?;
     let query = query(&request);
     let tenant = crate::tenant::current();
+    let (page, per_page) = page_params(&query)?;
+    let offset = (page - 1) * per_page;
     let since = if query
         .get("active")
         .is_some_and(|value| value == "1" || value == "true")
@@ -280,17 +372,34 @@ pub async fn connections<U: McpUser>(
     } else {
         0
     };
-    let user_id = user.mcp_id();
-    let user_type = U::MORPH;
-    let rows = if everyone {
-        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since} ORDER BY last_seen_at DESC LIMIT 200")
-            .select()
-            .await?
+    let token = whole_number(&query, "token_id", 0, 0..=i64::MAX)?;
+    let client = query
+        .get("client")
+        .map(|client| format!("%{}%", escape_like(&client.trim().to_lowercase())))
+        .filter(|pattern| pattern != "%%")
+        .unwrap_or_default();
+    let (user_id, user_type) = if everyone {
+        (String::new(), String::new())
     } else {
-        db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since} AND user_id = {user_id} AND user_type = {user_type} ORDER BY last_seen_at DESC LIMIT 200")
-            .select()
-            .await?
+        (user.mcp_id(), U::MORPH.to_owned())
     };
+    let rows = db::query!(
+        crate::db::CENTRAL,
+        "SELECT * FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since}
+           AND ({user_id} = '' OR (user_id = {user_id} AND user_type = {user_type}))
+           AND ({token} = 0 OR token_id = {token})
+           AND ({client} = '' OR LOWER(COALESCE(client_name, '')) LIKE {client} ESCAPE '!')
+         ORDER BY last_seen_at DESC, id DESC LIMIT {per_page} OFFSET {offset}"
+    )
+    .select()
+    .await?;
+    let total: i64 = db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_connections WHERE tenant_id = {tenant} AND last_seen_at >= {since}
+           AND ({user_id} = '' OR (user_id = {user_id} AND user_type = {user_type}))
+           AND ({token} = 0 OR token_id = {token})
+           AND ({client} = '' OR LOWER(COALESCE(client_name, '')) LIKE {client} ESCAPE '!')")
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
     let active_after = now() - service.config.active_window_minutes * 60;
     let mut data = Vec::new();
     for row in &rows {
@@ -316,7 +425,10 @@ pub async fn connections<U: McpUser>(
             "created_at": iso(row.try_get::<i64>("created_at")?),
         }));
     }
-    Ok(Json(json!({ "data": data })))
+    Ok(Json(json!({
+        "data": data,
+        "meta": { "page": page, "per_page": per_page, "total": total, "last_page": ((total + per_page - 1) / per_page).max(1) },
+    })))
 }
 
 fn call_json(row: &laravel::db::Row, full: bool) -> laravel::Result<Value> {
@@ -349,7 +461,8 @@ fn call_json(row: &laravel::db::Row, full: bool) -> laravel::Result<Value> {
     Ok(value)
 }
 
-/// `GET /mcp/admin/activity?tool=&status=&user_id=&token_id=&search=&page=&per_page=`.
+/// `GET /mcp/admin/activity`: `status`, `tool`, `token_id`, `user_id` (with the manage
+/// permission), `problems`, `from`, `to`, `search`, `page`, `per_page`. A bad value is a 422.
 pub async fn activity<U: McpUser>(
     Authenticated(user): Authenticated<U>,
     request: Request,
@@ -357,30 +470,62 @@ pub async fn activity<U: McpUser>(
     let service = service().await?;
     let everyone = manages(&service, &user).await?;
     let query = query(&request);
-    let (page, per_page) = page_params(&query);
+    let (page, per_page) = page_params(&query)?;
     let offset = (page - 1) * per_page;
     let tenant = crate::tenant::current();
-    let own_id = user.mcp_id();
-    let user_filter = if everyone {
-        query.get("user_id").cloned().unwrap_or_default()
+    let (user_filter, user_type) = if everyone {
+        (
+            query
+                .get("user_id")
+                .map(|value| value.trim().to_owned())
+                .unwrap_or_default(),
+            String::new(),
+        )
     } else {
-        own_id
+        (user.mcp_id(), U::MORPH.to_owned())
     };
-    let tool = query.get("tool").cloned().unwrap_or_default();
-    let status = query.get("status").cloned().unwrap_or_default();
-    let token: i64 = query
-        .get("token_id")
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
+    let tool = query
+        .get("tool")
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_default();
+    if tool.len() > 128 {
+        return Err(invalid("tool is too long."));
+    }
+    let status = query
+        .get("status")
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_default();
+    if !status.is_empty() && !STATUSES.contains(&status.as_str()) {
+        return Err(invalid(format!(
+            "status must be one of: {}.",
+            STATUSES.join(", ")
+        )));
+    }
+    let token = whole_number(&query, "token_id", 0, 0..=i64::MAX)?;
+    let problems = match query.get("problems").map(|value| value.trim()) {
+        None | Some("" | "0" | "false") => 0_i64,
+        Some("1" | "true") => 1,
+        Some(_) => return Err(invalid("problems must be true or false.")),
+    };
+    let from = date_bound(&query, "from", false)?.unwrap_or(0);
+    let to = date_bound(&query, "to", true)?.unwrap_or(i64::MAX);
+    if from > to {
+        return Err(invalid("from must be on or before to."));
+    }
     let search = query
         .get("search")
-        .map(|search| format!("%{}%", escape_like(&search.to_lowercase())))
+        .map(|search| format!("%{}%", escape_like(&search.trim().to_lowercase())))
+        .filter(|pattern| pattern != "%%")
         .unwrap_or_default();
+    let (fine_a, fine_b, fine_c, fine_d) = (FINE[0], FINE[1], FINE[2], FINE[3]);
     let rows = db::query!(crate::db::CENTRAL, "SELECT * FROM mcp_tool_calls WHERE tenant_id = {tenant}
            AND ({user_filter} = '' OR user_id = {user_filter})
+           AND ({user_type} = '' OR user_type = {user_type})
            AND ({tool} = '' OR tool = {tool})
            AND ({status} = '' OR status = {status})
            AND ({token} = 0 OR token_id = {token})
+           AND ({problems} = 0 OR status NOT IN ({fine_a}, {fine_b}, {fine_c}, {fine_d}))
+           AND created_at >= {from} AND created_at <= {to}
            AND ({search} = '' OR LOWER(tool) LIKE {search} ESCAPE '!' OR LOWER(COALESCE(error_message, '')) LIKE {search} ESCAPE '!')
          ORDER BY id DESC LIMIT {per_page} OFFSET {offset}"
     )
@@ -388,9 +533,12 @@ pub async fn activity<U: McpUser>(
     .await?;
     let total: i64 = db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_tool_calls WHERE tenant_id = {tenant}
            AND ({user_filter} = '' OR user_id = {user_filter})
+           AND ({user_type} = '' OR user_type = {user_type})
            AND ({tool} = '' OR tool = {tool})
            AND ({status} = '' OR status = {status})
            AND ({token} = 0 OR token_id = {token})
+           AND ({problems} = 0 OR status NOT IN ({fine_a}, {fine_b}, {fine_c}, {fine_d}))
+           AND created_at >= {from} AND created_at <= {to}
            AND ({search} = '' OR LOWER(tool) LIKE {search} ESCAPE '!' OR LOWER(COALESCE(error_message, '')) LIKE {search} ESCAPE '!')"
     )
     .scalar::<i64>()
@@ -434,11 +582,7 @@ pub async fn summary<U: McpUser>(
 ) -> laravel::Result<Json<Value>> {
     let service = service().await?;
     let everyone = manages(&service, &user).await?;
-    let days = query(&request)
-        .get("days")
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(7)
-        .clamp(1, 90);
+    let days = whole_number(&query(&request), "days", 7, 1..=90)?;
     let tenant = crate::tenant::current();
     let since = now() - days * 86_400;
     let user_filter = if everyone {

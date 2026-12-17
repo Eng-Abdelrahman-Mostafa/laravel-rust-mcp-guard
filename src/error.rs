@@ -55,7 +55,7 @@ impl ToolError {
     /// Wrap an unexpected error, logging it with a fresh reference.
     pub fn internal(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         let source = error.into();
-        let reference = crate::crypto::random_token(6);
+        let reference = crate::crypto::reference_id(8);
         tracing::error!(reference = %reference, error = %source, "MCP handler failed");
         Self::Internal { reference, source }
     }

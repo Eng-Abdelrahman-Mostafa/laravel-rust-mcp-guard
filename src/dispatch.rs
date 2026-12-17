@@ -232,7 +232,7 @@ pub(crate) async fn handle(
 }
 
 fn internal(error: &laravel::Error) -> RpcError {
-    let reference = crate::crypto::random_token(6);
+    let reference = crate::crypto::reference_id(8);
     tracing::error!(%reference, error = %error, "MCP request failed");
     RpcError::internal(&reference)
 }
