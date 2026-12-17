@@ -461,8 +461,9 @@ laravel::Application::configure().with_providers(|providers| {
 # fn main() {}
 ```
 
-Without spatie's provider every permission check fails, so every tool that requires a permission
-is refused.
+Without spatie's provider the gate can't resolve the registrar, so every permission check returns
+an error: nothing that needs a permission runs (it fails closed), but the client sees an error
+rather than a "you don't have permission" result.
 
 ## Dangerous actions and approvals
 
