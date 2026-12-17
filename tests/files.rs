@@ -182,6 +182,7 @@ async fn url_inputs_must_be_public_https() {
         "https://169.254.169.254/latest/meta-data",
         "https://[::1]/a.png",
         "https://user:pass@example.com/a.png",
+        "https://example.com:8443/a.png",
         "file:///etc/passwd",
         "not a url",
     ] {
@@ -220,7 +221,12 @@ async fn url_inputs_are_downloaded_when_the_policy_allows() {
     let provider = McpServiceProvider::<Account>::new()
         .server(server())
         .gate(table_gate())
-        .fetch_policy(FetchPolicy::default().allow_http(true).allow_private(true));
+        .fetch_policy(
+            FetchPolicy::default()
+                .allow_http(true)
+                .allow_private(true)
+                .allow_any_port(true),
+        );
     let setup = setup_with(builder_with(Backend::Sqlite, provider).create()).await;
     let url = serve_once(PNG, "image/png").await;
     let stored = call(

@@ -26,11 +26,11 @@ laravel-rust-mcp/            crate `laravel-rust-mcp`, lib `mcp`
                              get_approval_status, request_upload             [A6 D5 F3]
     auth/                    McpUser, tokens, scopes, bearer resolution,
                              PermissionGate (+ spatie impl)                  [T1-T9]
-    oauth/                   metadata, registration, CIMD, authorize,
+    oauth.rs                 metadata, registration, CIMD, authorize,
                              token, revoke                                   [O1-O12]
-    approval/                policy, store, notify, executor, routes         [D1-D10]
-    seal.rs                  sealed MRTR request state                        [P19]
-    tasks.rs                 tasks extension mapping                          [P21 D5]
+    approval/                policy, store, inbox, executor, routes, the
+                             tasks mapping                                   [D1-D10 P21]
+    notify.rs                the `mcp_inbox` notification channel            [D4]
     files/                   FileInput, FileOutput, sniffing, SSRF fetcher,
                              scanner hook, signed downloads, paths            [F1-F8]
     audit/                   redactor, recorder, connections                  [L1-L3 L6]
@@ -38,12 +38,19 @@ laravel-rust-mcp/            crate `laravel-rust-mcp`, lib `mcp`
     admin.rs                 admin JSON API                                   [M1-M5]
     commands.rs              mcp:prune                                        [L7]
     tenant.rs                tenant id and scoping (feature `tenancy`)        [L8 F8]
-    db.rs crypto.rs          SQL helpers, epoch time, HMAC, hashing
+    db.rs                    epoch time, the CENTRAL connection selector
+    crypto.rs                HMAC signing, sealed payloads (MRTR request
+                             state, cursors, download links), hashing        [P19 P9 F6]
 ```
 
 ## 2. Requests through the endpoint
 
-`endpoint::post` is mounted at the server's path in the `api` group (no session, no CSRF).
+`endpoint::post` is mounted at the server's path without a middleware group (no session, no
+CSRF, no cookies), next to `GET` (405), `DELETE` (legacy sessions) and an `OPTIONS` preflight.
+`McpServiceProvider::middleware(..)` wraps these open routes (the endpoint, the well-known
+metadata, the OAuth token/registration/revocation endpoints and the signed file routes) in the
+application's middleware, typically `InitializeTenancy`; `console_middleware(..)` does the same for
+the session routes in the `web` group (consent page, approvals, inbox, tokens, admin API).
 
 1. **Origin** [P2]: compare to the request's own origin and `allowed_origins`; 403 otherwise.
 2. **Accept** [P3]: both media types or 406.
@@ -103,9 +110,10 @@ the middleware the application chooses), never with the MCP bearer [T9].
 it canonicalizes the arguments (sorted keys), encrypts them with `laravel::crypt`, hashes them,
 redacts a display copy, and inserts an `mcp_approvals` row with an HMAC over
 `id|user|token|tool|hash|expires` [D3]. `approval::notify` writes an `mcp_notifications` row,
-broadcasts `mcp.approval.requested` on `private-mcp.approvals.{user}`, and calls the application's
-`ApprovalNotifier` [D4]. The package also exposes `mcp::notify::Database`, a framework notification
-channel that writes the same table, for `#[via(...)]` in application notifications.
+broadcasts `mcp.approval.requested` on the private channel `mcp.approvals.{user}`, and calls the application's
+`ApprovalNotifier` [D4]. The package also exposes `mcp::notify::Inbox` (channel name
+`mcp_inbox`), a framework notification channel that writes the same table, for `#[via(Inbox)]` in
+application notifications.
 
 The client's answer [D5]:
 
@@ -113,7 +121,7 @@ The client's answer [D5]:
 | --- | --- |
 | `extensions["io.modelcontextprotocol/tasks"]` | `CreateTaskResult` with `taskId` = approval id, `status: "working"` |
 | modern + `elicitation.url` | `input_required` with a URL elicitation to the approval page and a sealed `requestState` |
-| otherwise | `CallToolResult` with `structuredContent.status = "pending_approval"`, `approval_id`, `approval_url`, `poll_tool` |
+| otherwise | `CallToolResult` with `structuredContent.status = "pending_approval"`, `approval_id`, `approval_url`, `expires_at`; the text tells the model to call `get_approval_status` |
 
 `POST /mcp/approvals/{id}/approve` (session user = approval owner) sets `approved`, then the
 executor claims it with `UPDATE mcp_approvals SET status='executing', claimed_at=? WHERE id=? AND
@@ -124,22 +132,30 @@ checked in PHP-style application time (epoch seconds), never with SQL `NOW()` [D
 
 `tasks/get` maps the row: pending/approved/executing → `working`; executed → `completed` with the
 stored result; rejected → `completed` with an error result; expired → `failed` with a JSON-RPC
-error; cancelled → `cancelled` [P21 D9]. `tasks/cancel` cancels a pending approval.
+error; cancelled → `cancelled` [P21 D9]. `tasks/cancel` cancels a pending approval and returns
+the task.
 
-`confirm_flag` mode injects a `confirm` boolean into the input schema, marks the tool destructive,
-and refuses without `confirm: true` with the PHP message [D2].
+`confirm_flag` mode injects a `confirm` boolean into the input schema of every tool the policy
+covers and refuses a call without `confirm: true`, telling the model to describe the effect and ask
+the user first [D2]. `off` runs everything directly.
 
 ## 6. Files
 
 `FileInput` deserializes from `{ "base64": .., "filename": .., "mime_type": .. }`,
-`{ "url": .. }` or `{ "upload_id": .. }`. `ctx.files().load(&input, &FileRules)` returns verified
+`{ "url": .. }` or `{ "upload_id": .. }`. `ctx.files().receive(&input, &FileRules)` returns verified
 bytes: size limits (base64 length first) [F1], `infer`-based sniffing against the allow-list with
 SVG/HTML refused unless allowed [F2], the SSRF-safe fetcher for URLs [F4], the scanner hook [F5].
-`request_upload` creates an `mcp_uploads` row and a storage `temporary_upload_url_with_type`
-[F3]. `FileOutput` produces inline content under `inline_max_bytes` or a `resource_link` to
-`GET /mcp/files/{token}`, where the token is `base64(payload).hmac` with path, disk, host, tenant,
-expiry; the route verifies and streams with `storage::download` [F6]. `files::path::clean`
-normalizes every path [F7] and the tenant prefix is applied under `tenancy` [F8].
+`request_upload` creates an `mcp_uploads` row and returns a signed
+`PUT /mcp/files/upload/{id}?expires=..&signature=..` URL; the route checks the signature, expiry,
+the row's tenant, size (`LimitBody` plus the row's own limit) and MIME type, stores the bytes and
+marks the row `uploaded` with a conditional update, so a URL is good for one upload. A tool
+consumes an upload once (`uploaded` → `used`), only for the user who asked for it, and only
+before it expires [F3]. `inline_or_link` produces inline content under `inline_max_bytes` or a
+`resource_link` to `GET /mcp/files/download?token=..`, where the token is a sealed payload (path,
+disk, tenant, filename, MIME, expiry); the route answers 410 after expiry, 404 on another tenant's
+domain or for a path outside the tenant's folder, and streams the file with `no-store`,
+`nosniff` and a sandbox CSP [F6]. `files::clean_path` and `files::clean_filename` normalize every
+path and name [F7], and the tenant prefix `tenants/{id}/` is applied under `tenancy` [F8].
 
 The fetcher resolves the host with `tokio::net::lookup_host`, refuses any non-public address,
 and pins `reqwest` to the checked address with `resolve()`, with redirects off and a streamed body
@@ -156,10 +172,13 @@ result and replaces it with a tool error [L4].
 Rate limits use `laravel::rate_limit::attempt` with keys `mcp:call:{token}` and
 `mcp:call:{token}:{tool}`; the meta tools count their inner call [L5].
 
-Under `tenancy` every table has a nullable `tenant_id`; `tenant::current()` reads
-`tenancy::current_id()` and every query adds `tenant_id = ?` (or `IS NULL` in central context).
-Tokens store their tenant; a mismatch is 401. The executor re-enters the tenant with
-`tenancy::run` [L8].
+Every table has a `tenant_id` column that is `''` in central context (and always without the
+`tenancy` feature); `tenant::current()` reads `tenancy::current_id()` and every query adds
+`tenant_id = ?`. The package's tables are central tables: every query goes through
+`db::CENTRAL`, which uses the tenancy configuration's central connection (or the application's
+default connection as configured, before a bootstrapper switches it), so they keep working under
+`DatabasePerTenant`. Tokens store their tenant; a mismatch is 401. The executor re-enters the
+tenant with `tenancy::run` [L8].
 
 ## 8. Tables
 
@@ -174,13 +193,15 @@ don't depend on the database session's time zone. JSON is stored as text.
 | `mcp_connections` | connections and legacy sessions |
 | `mcp_tool_calls` | audit log |
 | `mcp_approvals` | pending and decided approvals |
-| `mcp_notifications` | database notifications |
+| `mcp_notifications` | the in-app inbox |
 | `mcp_uploads` | presigned uploads |
 | `mcp_used_states` | single-use sealed request states |
 
 ## 9. Tests
 
-Integration tests run a real application on SQLite in memory (`tests/common`), with the
-`spatie-laravel-permission` tables for the `permission` tests. PostgreSQL tests (and the tenancy
-tests) run against `MCP_TEST_POSTGRES_URL` or the local socket and skip when it isn't reachable;
-`MCP_TEST_STRICT=1` turns a skip into a failure for CI.
+Integration tests run a real application on SQLite (`tests/common`), with the
+`spatie-laravel-permission` tables when the `permission` feature is on and the tenancy provider in
+the `tenancy` tests (domain identification, isolation `none`). `tests/postgres.rs` runs the
+package's SQL end to end on every available backend: SQLite, and PostgreSQL at
+`MCP_TEST_POSTGRES_URL` (or the local server as the current user); it skips PostgreSQL when it
+isn't reachable, and `MCP_TEST_STRICT=1` turns a skip into a failure for CI.

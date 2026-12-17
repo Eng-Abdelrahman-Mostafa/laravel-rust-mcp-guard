@@ -232,7 +232,7 @@ async fn run(backend: Backend) {
                 .update()
                 .await
                 .unwrap();
-            mcp::commands::prune(1, None).await.unwrap()
+            mcp::commands::prune(1, None, false).await.unwrap()
         })
         .await;
     assert!(pruned.tool_calls >= 4, "{backend:?}: {pruned:?}");

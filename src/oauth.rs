@@ -211,13 +211,13 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
         .and_then(|uris| serde_json::from_value(uris.clone()).ok())
         .unwrap_or_default();
     if redirect_uris.is_empty()
-        || redirect_uris.len() > 10
+        || redirect_uris.len() > 5
         || !redirect_uris.iter().all(|uri| valid_redirect_uri(uri))
     {
         return Ok(oauth_error(
             400,
             "invalid_redirect_uri",
-            "Give 1 to 10 redirect URIs: https, http on localhost, or an app scheme.",
+            "Give 1 to 5 redirect URIs: https, http on localhost, or an app scheme.",
         ));
     }
     if let Some(method) = body
@@ -746,6 +746,20 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
                     "The code, client, redirect URI, resource or verifier doesn't match.",
                 ));
             }
+            let code_user: String = row.try_get("user_id")?;
+            let code_user_type: String = row.try_get("user_type")?;
+            let active = service
+                .loader
+                .load(&code_user)
+                .await?
+                .is_some_and(|user| user.active && user.user_type == code_user_type);
+            if !active {
+                return Ok(oauth_error(
+                    400,
+                    "invalid_grant",
+                    "The user who granted access can no longer use the application.",
+                ));
+            }
             let scope_json: String = row.try_get("scope")?;
             let scope: Scope = serde_json::from_str(&scope_json).unwrap_or(Scope::Limited {
                 permissions: Default::default(),
@@ -793,6 +807,19 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
                 Refreshed::Rotated(issued)
                     if issued.record.client_id.as_deref() == Some(client_id) =>
                 {
+                    // The user is checked again: a deactivated or deleted user's connection ends.
+                    if service
+                        .principal_of_token(issued.record.id)
+                        .await?
+                        .is_none()
+                    {
+                        TokenStore::revoke(issued.record.id).await?;
+                        return Ok(oauth_error(
+                            400,
+                            "invalid_grant",
+                            "The user who granted access can no longer use the application.",
+                        ));
+                    }
                     Ok(token_response(&issued))
                 }
                 Refreshed::Rotated(issued) => {

@@ -13,6 +13,7 @@ pub mod store;
 use std::sync::Arc;
 use std::time::Instant;
 
+use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
@@ -464,8 +465,29 @@ pub(crate) async fn status_result(call: &Call, id: &str) -> Result<CallToolResul
 pub enum DecideError {
     /// No such approval, or not the decider's.
     NotFound,
-    /// Already decided or expired.
+    /// Already decided.
     Conflict,
+    /// Expired before the decision.
+    Expired,
+}
+
+/// Mark pending approvals past their expiry as expired and audit each one as `expired`, in the
+/// tenant it belongs to. Returns how many.
+///
+/// # Errors
+///
+/// Fails when the database fails.
+pub async fn expire_stale() -> laravel::Result<u64> {
+    let expired = ApprovalStore::expire_stale().await?;
+    for approval in &expired {
+        let entry = audit_entry(approval, "expired");
+        if let Err(error) =
+            crate::tenant::within(&approval.tenant_id, Recorder::record(entry).map(Ok)).await
+        {
+            tracing::warn!(error = %error, approval = %approval.id, "couldn't audit an expired MCP approval");
+        }
+    }
+    Ok(expired.len() as u64)
 }
 
 /// Approve or reject an approval for the user `decider_*`, then run it when approved.
@@ -496,6 +518,10 @@ pub async fn decide(
         if !may {
             return Ok(Err(DecideError::NotFound));
         }
+    }
+    if approval.effective_status(now()) == Status::Expired {
+        expire_stale().await?;
+        return Ok(Err(DecideError::Expired));
     }
     let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
     if !ApprovalStore::decide(id, approve, &format!("{decider_type}:{decider_id}"), reason).await? {

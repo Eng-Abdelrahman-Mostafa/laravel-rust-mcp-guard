@@ -386,7 +386,13 @@ async fn approvals_expire() {
         .acting_as(&ada)
         .json(json!({}))
         .await
-        .assert_status(409);
+        .assert_status(410);
+    // A second attempt finds it decided as expired.
+    app.post(format!("/mcp/approvals/{id}/approve"))
+        .acting_as(&ada)
+        .json(json!({}))
+        .await
+        .assert_status(410);
     let status = call(
         &app,
         &token,
@@ -396,6 +402,18 @@ async fn approvals_expire() {
     .await;
     assert_eq!(status["structuredContent"]["status"], "expired");
     assert_eq!(runs_in(&app, "delete_post").await, 0);
+    // The expiry is in the audit log, once.
+    let expired = app
+        .scope(async || {
+            let tool = "delete_post";
+            laravel::db::query!("SELECT COUNT(*) AS total FROM mcp_tool_calls WHERE tool = {tool} AND status = 'expired'")
+                .scalar::<i64>()
+                .await
+                .unwrap()
+                .unwrap_or(0)
+        })
+        .await;
+    assert_eq!(expired, 1);
 }
 
 #[laravel::test]

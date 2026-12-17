@@ -143,6 +143,14 @@ async fn registration_validates_redirects() {
         json!(["javascript:alert(1)"]),
         json!(["http://evil.example/cb"]),
         json!(["https://a.example/cb#frag"]),
+        json!([
+            "https://a.example/1",
+            "https://a.example/2",
+            "https://a.example/3",
+            "https://a.example/4",
+            "https://a.example/5",
+            "https://a.example/6"
+        ]),
     ] {
         let response = app
             .post("/mcp/oauth/register")
@@ -420,4 +428,66 @@ async fn the_token_endpoint_rejects_unknown_grants() {
         .header("origin", "https://claude.example")
         .await;
     preflight.assert_status(204);
+}
+
+async fn deactivate(app: &Application, account: &Account) {
+    let id = account.id;
+    app.scope(async || {
+        let inactive = false;
+        laravel::db::query!("UPDATE accounts SET active = {inactive} WHERE id = {id}")
+            .update()
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn a_deactivated_user_cannot_exchange_a_code_or_refresh() {
+    let app = app();
+    let client = register(&app).await;
+    let (ada, bob) = app
+        .scope(async || {
+            (
+                account("ada@example.com").await,
+                account("bob@example.com").await,
+            )
+        })
+        .await;
+
+    // A code granted before the user was deactivated is refused.
+    let code = authorized_code(&app, &ada, &client, &[]).await;
+    deactivate(&app, &ada).await;
+    let refused = exchange(&app, &client, &code, VERIFIER).await;
+    refused.assert_status(400);
+    assert_eq!(refused.json()["error"], "invalid_grant");
+
+    // A refresh token issued before the user was deactivated is refused, and the
+    // connection ends.
+    let code = authorized_code(&app, &bob, &client, &[]).await;
+    let body = exchange(&app, &client, &code, VERIFIER).await.json();
+    let refresh = body["refresh_token"].as_str().unwrap().to_owned();
+    deactivate(&app, &bob).await;
+    let refreshed = app
+        .post("/mcp/oauth/token")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh),
+            ("client_id", &client),
+        ]))
+        .await;
+    refreshed.assert_status(400);
+    assert_eq!(refreshed.json()["error"], "invalid_grant");
+    let live = app
+        .scope(async || {
+            let tenant = String::new();
+            laravel::db::query!("SELECT COUNT(*) AS total FROM mcp_tokens WHERE revoked_at IS NULL AND tenant_id = {tenant}")
+                .scalar::<i64>()
+                .await
+                .unwrap()
+                .unwrap_or(0)
+        })
+        .await;
+    assert_eq!(live, 0);
 }

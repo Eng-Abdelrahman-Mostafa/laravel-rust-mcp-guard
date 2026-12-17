@@ -416,18 +416,33 @@ impl ApprovalStore {
         Ok(changed == 1)
     }
 
-    /// Mark pending approvals past their expiry as expired. Returns how many.
+    /// Mark pending approvals past their expiry as expired, in every tenant. Returns the ones this
+    /// call expired.
     ///
     /// # Errors
     ///
     /// Fails when the database fails.
-    pub async fn expire_stale() -> laravel::Result<u64> {
+    pub async fn expire_stale() -> laravel::Result<Vec<Approval>> {
         let at = now();
-        let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_approvals SET status = 'expired', updated_at = {at} WHERE status = 'pending' AND expires_at <= {at}"
+        let rows = db::query!(
+            crate::db::CENTRAL,
+            "SELECT * FROM mcp_approvals WHERE status = 'pending' AND expires_at <= {at}"
         )
-        .update()
+        .select()
         .await?;
-        Ok(changed)
+        let mut expired = Vec::new();
+        for row in &rows {
+            let approval = Approval::from_row(row)?;
+            let id = approval.id.clone();
+            let changed = db::query!(crate::db::CENTRAL, "UPDATE mcp_approvals SET status = 'expired', updated_at = {at} WHERE id = {id} AND status = 'pending' AND expires_at <= {at}"
+            )
+            .update()
+            .await?;
+            if changed == 1 {
+                expired.push(approval);
+            }
+        }
+        Ok(expired)
     }
 }
 

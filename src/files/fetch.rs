@@ -20,6 +20,8 @@ pub struct FetchPolicy {
     pub allow_http: bool,
     /// Allow private, loopback and link-local addresses (for tests and closed networks only).
     pub allow_private: bool,
+    /// Allow ports other than 80 and 443.
+    pub allow_any_port: bool,
     /// The whole fetch's timeout, in seconds.
     pub timeout_seconds: u64,
 }
@@ -29,6 +31,7 @@ impl Default for FetchPolicy {
         Self {
             allow_http: false,
             allow_private: false,
+            allow_any_port: false,
             timeout_seconds: 20,
         }
     }
@@ -46,6 +49,20 @@ impl FetchPolicy {
     #[must_use]
     pub fn allow_private(mut self, allow: bool) -> Self {
         self.allow_private = allow;
+        self
+    }
+
+    /// Allow ports other than 80 and 443.
+    #[must_use]
+    pub fn allow_any_port(mut self, allow: bool) -> Self {
+        self.allow_any_port = allow;
+        self
+    }
+
+    /// The whole fetch's timeout, in seconds.
+    #[must_use]
+    pub fn timeout_seconds(mut self, seconds: u64) -> Self {
+        self.timeout_seconds = seconds;
         self
     }
 }
@@ -123,6 +140,11 @@ pub async fn check(url: &str, policy: &FetchPolicy) -> Result<(url::Url, SocketA
         .trim_end_matches(']')
         .to_owned();
     let port = parsed.port_or_known_default().unwrap_or(443);
+    if !policy.allow_any_port && !matches!(port, 80 | 443) {
+        return Err(ToolError::invalid(
+            "File URLs must use the standard port (443 for https).",
+        ));
+    }
     let addresses: Vec<SocketAddr> = match host.parse::<IpAddr>() {
         Ok(address) => vec![SocketAddr::new(address, port)],
         Err(_) => tokio::net::lookup_host((host.as_str(), port))
@@ -151,6 +173,7 @@ pub async fn fetch(url: &str, max_bytes: u64, policy: &FetchPolicy) -> Result<Fe
     let host = parsed.host_str().unwrap_or_default().to_owned();
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(policy.timeout_seconds.clamp(1, 10)))
         .timeout(Duration::from_secs(policy.timeout_seconds.max(1)))
         .resolve(&host, address)
         .build()
@@ -254,7 +277,10 @@ mod tests {
                 .is_err()
         );
         assert!(check("not a url", &policy).await.is_err());
+        assert!(check("https://example.com:8443/x", &policy).await.is_err());
         let open = FetchPolicy::default().allow_private(true).allow_http(true);
+        assert!(check("http://127.0.0.1:9/x", &open).await.is_err());
+        let open = open.allow_any_port(true);
         assert!(check("http://127.0.0.1:9/x", &open).await.is_ok());
     }
 }

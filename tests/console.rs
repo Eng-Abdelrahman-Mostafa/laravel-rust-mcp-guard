@@ -216,8 +216,19 @@ async fn prune_removes_old_records_and_keeps_recent_ones() {
     })
     .await;
 
+    // A dry run counts and deletes nothing; a retention below a day is refused.
+    let counted = app
+        .scope(async || mcp::commands::prune(90, None, true).await.unwrap())
+        .await;
+    assert_eq!(counted.tool_calls, 1);
+    assert_eq!(counted.tokens, 1);
+    assert!(
+        app.scope(async || mcp::commands::prune(0, None, false).await)
+            .await
+            .is_err()
+    );
     let pruned = app
-        .scope(async || mcp::commands::prune(90, None).await.unwrap())
+        .scope(async || mcp::commands::prune(90, None, false).await.unwrap())
         .await;
     assert_eq!(pruned.tool_calls, 1);
     assert_eq!(pruned.tokens, 1);
@@ -237,6 +248,10 @@ async fn prune_removes_old_records_and_keeps_recent_ones() {
         .await
         .assert_status(200);
 
+    app.command("mcp:prune --days 30 --dry-run")
+        .await
+        .assert_successful();
     let output = app.command("mcp:prune --days 30").await;
     output.assert_successful();
+    app.command("mcp:prune --days 0").await.assert_failed();
 }

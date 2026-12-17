@@ -14,7 +14,7 @@
 //! with OAuth: it discovers `/.well-known/oauth-protected-resource/mcp` on its own.
 //!
 //! `delete_post` is destructive, so a call waits for approval: the author sees it in
-//! `GET /mcp/notifications` (and on the private broadcast channel `mcp.user.{id}`), approves it
+//! `GET /mcp/notifications` (and on the private broadcast channel `mcp.approvals.{id}`), approves it
 //! with `POST /mcp/approvals/{id}/approve`, and only then is the post deleted, once.
 
 use std::process::ExitCode;

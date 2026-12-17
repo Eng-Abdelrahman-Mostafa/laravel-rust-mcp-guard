@@ -5,13 +5,15 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create("mcp_oauth_clients", |table| {
             table.id();
             table.string("tenant_id").default("").index();
-            table.string("client_id").length(512).unique();
+            table.string("client_id").length(512);
             table.string("client_name");
             table.text("redirect_uris");
             table.string("kind").length(16);
             table.big_integer("fetched_at").nullable();
             table.big_integer("last_used_at").nullable();
             table.big_integer("created_at");
+            // A metadata-document client is cached once per tenant.
+            table.unique(["tenant_id", "client_id"]);
         })
         .await?;
     tx.schema()

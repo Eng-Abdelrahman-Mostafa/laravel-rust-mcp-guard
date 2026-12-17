@@ -4,18 +4,21 @@
 //!
 //! * audit rows and connections older than `retention_days`;
 //! * approvals that were decided or expired more than `retention_days` ago (pending ones past
-//!   their expiry are first marked expired);
+//!   their expiry are first marked expired and audited as `expired`);
 //! * read notifications older than `retention_days`;
 //! * spent request states, used or expired authorization codes, and revoked or expired tokens
 //!   older than `retention_days`;
+//! * registered OAuth clients that haven't been used for `retention_days` and have no token left;
 //! * uploads that expired more than a day ago, with their stored bytes.
+//!
+//! `--dry-run` counts instead of deleting. A retention below one day is refused.
 
 use laravel::console::{Console, clap, command};
 use laravel::db;
 
 use crate::db::now;
 
-/// How many rows `mcp:prune` removed from each table.
+/// How many rows `mcp:prune` removed (or, in a dry run, would remove) from each table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Pruned {
@@ -35,20 +38,92 @@ pub struct Pruned {
     pub codes: u64,
     /// Token rows.
     pub tokens: u64,
+    /// Registered OAuth clients.
+    pub clients: u64,
     /// Upload rows (and their files).
     pub uploads: u64,
 }
 
-/// Prune with the retention in the configuration.
+fn count(value: Option<i64>) -> u64 {
+    u64::try_from(value.unwrap_or(0)).unwrap_or(0)
+}
+
+/// Prune, keeping `retention_days` days. With `dry_run`, count what would go and change nothing.
 ///
 /// # Errors
 ///
-/// Fails when the database fails.
-pub async fn prune(retention_days: i64, disk: Option<&str>) -> laravel::Result<Pruned> {
+/// Fails for a retention below one day, or when the database fails.
+pub async fn prune(
+    retention_days: i64,
+    disk: Option<&str>,
+    dry_run: bool,
+) -> laravel::Result<Pruned> {
+    if retention_days < 1 {
+        return Err(laravel::Error::msg(
+            "the retention must be at least one day",
+        ));
+    }
     let at = now();
-    let cutoff = at - retention_days.max(1) * 86_400;
+    let cutoff = at - retention_days * 86_400;
+    let stale_upload = at - 86_400;
+    if dry_run {
+        return Ok(Pruned {
+            expired_approvals: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_approvals WHERE status = 'pending' AND expires_at <= {at}")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            tool_calls: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_tool_calls WHERE created_at < {cutoff}")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            connections: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_connections WHERE last_seen_at < {cutoff}")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            approvals: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_approvals WHERE status IN ('executed', 'failed', 'rejected', 'expired', 'cancelled') AND updated_at < {cutoff}")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            notifications: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_notifications WHERE read_at IS NOT NULL AND read_at < {cutoff}")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            states: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_used_states WHERE expires_at < {at}")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            codes: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_oauth_codes WHERE expires_at < {cutoff} OR (used_at IS NOT NULL AND used_at < {cutoff})")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            tokens: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_tokens WHERE (revoked_at IS NOT NULL AND revoked_at < {cutoff})
+                    OR (expires_at IS NOT NULL AND expires_at < {cutoff} AND (refresh_expires_at IS NULL OR refresh_expires_at < {cutoff}))")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            clients: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_oauth_clients c WHERE COALESCE(c.last_used_at, c.created_at) < {cutoff}
+                    AND NOT EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.client_id = c.client_id AND t.tenant_id = c.tenant_id AND t.revoked_at IS NULL)")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+            uploads: count(
+                db::query!(crate::db::CENTRAL, "SELECT COUNT(*) AS total FROM mcp_uploads WHERE expires_at < {stale_upload}")
+                    .scalar::<i64>()
+                    .await?,
+            ),
+        });
+    }
     let mut pruned = Pruned {
-        expired_approvals: crate::approval::ApprovalStore::expire_stale().await?,
+        expired_approvals: crate::approval::expire_stale().await?,
         ..Pruned::default()
     };
     pruned.tool_calls = db::query!(
@@ -87,10 +162,14 @@ pub async fn prune(retention_days: i64, disk: Option<&str>) -> laravel::Result<P
     )
     .update()
     .await?;
-    let stale = at - 86_400;
+    pruned.clients = db::query!(crate::db::CENTRAL, "DELETE FROM mcp_oauth_clients WHERE COALESCE(last_used_at, created_at) < {cutoff}
+            AND NOT EXISTS (SELECT 1 FROM mcp_tokens WHERE mcp_tokens.client_id = mcp_oauth_clients.client_id AND mcp_tokens.tenant_id = mcp_oauth_clients.tenant_id AND mcp_tokens.revoked_at IS NULL)"
+    )
+    .update()
+    .await?;
     let uploads = db::query!(
         crate::db::CENTRAL,
-        "SELECT id, path FROM mcp_uploads WHERE expires_at < {stale}"
+        "SELECT id, path FROM mcp_uploads WHERE expires_at < {stale_upload}"
     )
     .select()
     .await?;
@@ -114,13 +193,16 @@ pub async fn prune(retention_days: i64, disk: Option<&str>) -> laravel::Result<P
 }
 
 /// Delete expired MCP data: old audit rows, connections, decided approvals, read notifications,
-/// spent states and codes, dead tokens and stale uploads.
+/// spent states and codes, dead tokens, unused OAuth clients and stale uploads.
 #[derive(Debug, clap::Parser)]
 #[command(name = "mcp:prune")]
 pub struct Prune {
-    /// Keep this many days instead of the configured retention.
+    /// Keep this many days instead of the configured retention (at least 1).
     #[arg(long)]
     days: Option<i64>,
+    /// Count what would be deleted, and delete nothing.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[command]
@@ -128,17 +210,26 @@ impl Prune {
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
         let service = crate::approval::routes::service().await?;
         let days = self.days.unwrap_or(service.config.retention_days);
-        let pruned = prune(days, service.config.disk.as_deref()).await?;
+        if days < 1 {
+            console.error("The retention must be at least one day.");
+            return Err(laravel::Error::msg(
+                "the retention must be at least one day",
+            ));
+        }
+        let pruned = prune(days, service.config.disk.as_deref(), self.dry_run).await?;
         console.info(format!(
-            "Pruned {} calls, {} connections, {} approvals ({} newly expired), {} notifications, {} states, {} codes, {} tokens, {} uploads.",
+            "{} {} calls, {} connections, {} approvals ({} {}expired), {} notifications, {} states, {} codes, {} tokens, {} clients, {} uploads.",
+            if self.dry_run { "Would prune" } else { "Pruned" },
             pruned.tool_calls,
             pruned.connections,
             pruned.approvals,
             pruned.expired_approvals,
+            if self.dry_run { "to mark " } else { "newly " },
             pruned.notifications,
             pruned.states,
             pruned.codes,
             pruned.tokens,
+            pruned.clients,
             pruned.uploads,
         ));
         Ok(())

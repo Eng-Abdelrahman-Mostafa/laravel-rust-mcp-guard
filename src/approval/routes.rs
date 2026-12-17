@@ -201,7 +201,11 @@ async fn decide_route<U: McpUser>(
         Err(DecideError::NotFound) => Err(laravel::abort(404)),
         Err(DecideError::Conflict) => Err(laravel::abort_with(
             409,
-            "This request was already decided or has expired.",
+            "This request was already decided.",
+        )),
+        Err(DecideError::Expired) => Err(laravel::abort_with(
+            410,
+            "This request expired before it was approved. Nothing was changed.",
         )),
     }
 }

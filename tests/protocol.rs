@@ -798,3 +798,41 @@ async fn ping() {
     response.assert_status(200);
     assert_eq!(response.json()["result"]["resultType"], "complete");
 }
+
+#[laravel::test]
+async fn a_legacy_cancellation_stops_the_running_call() {
+    let (app, token) = setup().await;
+    let init = app
+        .post("/mcp")
+        .header("accept", "application/json, text/event-stream")
+        .token(&token)
+        .body(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {} } }).to_string())
+        .await;
+    let session = init.header("mcp-session-id").unwrap().to_owned();
+    let slow = legacy(
+        &app,
+        &token,
+        Some(&session),
+        json!({ "jsonrpc": "2.0", "id": 41, "method": "tools/call", "params": { "name": "count_slowly", "arguments": { "steps": 50, "delay_ms": 100 } } }),
+    );
+    let cancel = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        legacy(
+            &app,
+            &token,
+            Some(&session),
+            json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 41, "reason": "user stopped it" } }),
+        )
+        .await
+    };
+    let started = std::time::Instant::now();
+    let (slow, cancelled) = futures::join!(slow, cancel);
+    cancelled.assert_status(202);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "the call stopped early"
+    );
+    let result = slow.json();
+    assert_eq!(result["result"]["isError"], true, "{result}");
+    assert!(text(&result["result"]).contains("cancelled"));
+}
